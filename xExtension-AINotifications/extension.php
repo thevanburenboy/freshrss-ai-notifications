@@ -172,6 +172,11 @@ final class AINotificationsExtension extends Minz_Extension {
 		}
 	}
 
+	public function setClassifierConfigValue(string $key, mixed $value): void
+	{
+		$this->setUserConfigurationValue($key, $value);
+	}
+
 	/** @return list<array{id:int,name:string,feeds:list<array{id:int,name:string}>}> */
 	public function getFeedSelectionGroups(): array {
 		$groups = [];

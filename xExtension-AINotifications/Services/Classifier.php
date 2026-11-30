@@ -67,7 +67,7 @@ PROMPT;
 		if (!$primaryCoolingDown) {
 			$primaryResult = $this->requestProvider($primary, $systemPrompt, $userPrompt);
 			if ($primaryResult['classification'] !== null) {
-				$this->extension->setUserConfigurationValue('primary_cooldown_until', 0);
+				$this->extension->setClassifierConfigValue('primary_cooldown_until', 0);
 				return $primaryResult['classification'] + ['provider' => 'primary', 'model' => $primary['model']];
 			}
 
@@ -76,7 +76,7 @@ PROMPT;
 				if (in_array($primaryResult['status'], [401, 403], true)) {
 					$cooldown = 3600;
 				}
-				$this->extension->setUserConfigurationValue('primary_cooldown_until', time() + $cooldown);
+				$this->extension->setClassifierConfigValue('primary_cooldown_until', time() + $cooldown);
 				Minz_Log::warning('AI Notifications primary provider failed; falling back to ' . $fallback['model'] . '.');
 			}
 		}
@@ -141,13 +141,24 @@ PROMPT;
 		if ($provider['key'] !== '') {
 			$headers[] = 'Authorization: Bearer ' . $provider['key'];
 		}
-		$response = FreshRSS_http_Util::httpGet($provider['url'] . '/chat/completions', null, 'json', [], [
+		$requestUrl = $provider['url'] . '/chat/completions';
+
+		Minz_Log::warning('AI Notifications initial request URL: ' . $requestUrl);
+
+		$response = FreshRSS_http_Util::httpGet($requestUrl, null, 'json', [], [
 			CURLOPT_POST => true,
 			CURLOPT_POSTFIELDS => $request,
 			CURLOPT_HTTPHEADER => $headers,
 			CURLOPT_CONNECTTIMEOUT => min(8, $provider['timeout']),
 			CURLOPT_TIMEOUT => $provider['timeout'],
 		]);
+
+		Minz_Log::warning(sprintf(
+			'AI Notifications HTTP result: status=%s redirects=%s effective_url=%s',
+			(string)($response['status'] ?? 'unknown'),
+			(string)($response['redirect_count'] ?? 'unknown'),
+			(string)($response['effective_url'] ?? 'unknown')
+		));
 
 		$status = is_numeric($response['status'] ?? null) ? (int)$response['status'] : 0;
 		if (($response['fail'] ?? true) || !is_string($response['body'] ?? null) || $response['body'] === '') {
