@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+/** @var AINotificationsExtension $this */
+$escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+?>
+<form action="<?= _url('extension', 'configure', 'e', urlencode($this->getName())) ?>" method="post">
+	<input type="hidden" name="_csrf" value="<?= FreshRSS_Auth::csrfToken() ?>" />
+
+	<legend>AI provider</legend>
+	<div class="form-group">
+		<label class="group-name" for="api_url">OpenAI-compatible API base URL</label>
+		<div class="group-controls">
+			<input type="url" name="api_url" id="api_url" class="w100" placeholder="https://openwebui.example.com/api/v1" value="<?= $escape($this->getUserConfigurationString('api_url') ?? '') ?>" />
+			<p class="help">Enter the API base URL, not the /chat/completions endpoint. Leave blank to pause classification.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="api_key">API key</label>
+		<div class="group-controls">
+			<input type="password" name="api_key" id="api_key" class="w100" autocomplete="new-password" value="<?= $escape($this->getUserConfigurationString('api_key') ?? '') ?>" />
+			<p class="help">Optional for local endpoints that do not require authentication. Stored in this FreshRSS user's configuration.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="model">Model</label>
+		<div class="group-controls">
+			<input type="text" name="model" id="model" class="w100" value="<?= $escape($this->getUserConfigurationString('model') ?? 'gpt-4o-mini') ?>" />
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="timeout">Request timeout (seconds)</label>
+		<div class="group-controls">
+			<input type="number" name="timeout" id="timeout" min="5" max="180" value="<?= $this->getUserConfigurationInt('timeout') ?? 45 ?>" />
+		</div>
+	</div>
+
+	<legend>Your interests</legend>
+	<div class="form-group">
+		<label class="group-name" for="interests">What kinds of articles do you want to hear about?</label>
+		<div class="group-controls">
+			<textarea name="interests" id="interests" class="w100" rows="9" placeholder="I am interested in... Describe subjects, developments, projects, and the kinds of stories you find worthwhile. Write naturally; this does not need to be a list of keywords."><?= $escape($this->getUserConfigurationString('interests') ?? '') ?></textarea>
+			<p class="help">This natural-language profile is the primary source of truth for relevance scoring. Related concepts can count even when you do not list every keyword. Only articles arriving after the extension is enabled and configured are processed in version 0.1.0.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="avoid">What should the system generally avoid?</label>
+		<div class="group-controls">
+			<textarea name="avoid" id="avoid" class="w100" rows="4" placeholder="I am less interested in... Generic marketing, minor maintenance releases, repetitive coverage, etc."><?= $escape($this->getUserConfigurationString('avoid') ?? '') ?></textarea>
+			<p class="help">Optional. These are natural-language negative preferences, not required tags.</p>
+		</div>
+	</div>
+
+	<legend>Classification</legend>
+	<div class="form-group">
+		<label class="group-name" for="threshold">Minimum relevance score</label>
+		<div class="group-controls">
+			<input type="number" name="threshold" id="threshold" min="0" max="10" value="<?= $this->getUserConfigurationInt('threshold') ?? 8 ?>" />
+			<p class="help">The first release records scores and applies an AI: Notify tag at or above this threshold. ntfy delivery will be added in a later release.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="max_content_length">Maximum feed-content characters</label>
+		<div class="group-controls">
+			<input type="number" name="max_content_length" id="max_content_length" min="500" max="30000" value="<?= $this->getUserConfigurationInt('max_content_length') ?? 6000 ?>" />
+			<p class="help">Uses only the article content FreshRSS already receives. No full-article scraping is performed.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="batch_size">Articles to classify per actualizer run</label>
+		<div class="group-controls">
+			<input type="number" name="batch_size" id="batch_size" min="1" max="20" value="<?= $this->getUserConfigurationInt('batch_size') ?? 5 ?>" />
+			<p class="help">Your FreshRSS cron runs every five minutes. Jobs are processed in small batches on the next user-maintenance pass.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="enable_tags">Apply AI-generated FreshRSS tags</label>
+		<div class="group-controls">
+			<input type="checkbox" name="enable_tags" id="enable_tags" value="1" <?= ($this->getUserConfigurationBool('enable_tags') ?? true) ? 'checked' : '' ?> />
+			<p class="help">Adds subject tags in the reserved “AI: ” namespace and “AI: Notify” for articles above the threshold. Existing non-AI tags are preserved.</p>
+		</div>
+	</div>
+
+	<div class="form-group">
+		<div class="group-controls">
+			<button type="submit" class="btn">Save settings</button>
+		</div>
+	</div>
+</form>
+
+<div class="form-group">
+	<p class="help"><strong>Version 0.1.0:</strong> AI classification, score/explanation storage, and optional FreshRSS tags. ntfy notifications and Like/Dislike learning are planned for subsequent releases.</p>
+</div>

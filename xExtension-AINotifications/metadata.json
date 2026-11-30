@@ -1,0 +1,9 @@
+{
+  "name": "AI Notifications",
+  "author": "OpenAI",
+  "description": "Classify incoming FreshRSS articles against a natural-language interest profile and tag them with AI-generated topics.",
+  "version": "0.1.0",
+  "entrypoint": "AINotifications",
+  "type": "user",
+  "compatibility": "1.28.2"
+}
