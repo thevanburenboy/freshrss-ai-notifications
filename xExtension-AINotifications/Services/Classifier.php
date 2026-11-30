@@ -171,9 +171,7 @@ PROMPT;
 		if ($provider['key'] !== '') {
 			$headers[] = 'Authorization: Bearer ' . $provider['key'];
 		}
-		$requestUrl = $provider['url'] . '/chat/completions';
-
-		Minz_Log::warning('AI Notifications initial request URL: ' . $requestUrl);
+		$requestUrl = $provider['url'] . '/chat/completions';	
 
 		$response = FreshRSS_http_Util::httpGet($requestUrl, null, 'json', [], [
 			CURLOPT_POST => true,
@@ -182,13 +180,6 @@ PROMPT;
 			CURLOPT_CONNECTTIMEOUT => min(8, $provider['timeout']),
 			CURLOPT_TIMEOUT => $provider['timeout'],
 		]);
-
-		Minz_Log::warning(sprintf(
-			'AI Notifications HTTP result: status=%s redirects=%s effective_url=%s',
-			(string)($response['status'] ?? 'unknown'),
-			(string)($response['redirect_count'] ?? 'unknown'),
-			(string)($response['effective_url'] ?? 'unknown')
-		));
 
 		$status = is_numeric($response['status'] ?? null) ? (int)$response['status'] : 0;
 		if (($response['fail'] ?? true) || !is_string($response['body'] ?? null) || $response['body'] === '') {
