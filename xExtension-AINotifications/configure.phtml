@@ -90,6 +90,16 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 
+	<legend>Classification instructions</legend>
+	<div class="form-group">
+		<label class="group-name" for="system_prompt">AI system prompt</label>
+		<div class="group-controls">
+			<textarea name="system_prompt" id="system_prompt" class="w100" rows="20"><?= $escape($this->getUserConfigurationString('system_prompt') ?: AINotificationsClassifier::DEFAULT_SYSTEM_PROMPT) ?></textarea>
+			<p class="help">Controls how the AI evaluates articles. The built-in default is shown when no custom prompt is saved. Clear this field and save to restore the default.</p>
+			<p class="help">The classifier expects valid JSON containing score, topics, reason, and interest_matches. Preserve this output structure when customizing the prompt.</p>
+		</div>
+	</div>
+
 	<legend>Feed selection</legend>
 	<div class="form-group">
 		<label class="group-name">How should selected feeds be treated?</label>
