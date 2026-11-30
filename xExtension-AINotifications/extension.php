@@ -76,6 +76,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$fallbackModel = trim(Minz_Request::paramString('fallback_model', plaintext: true));
 			$interests = trim(Minz_Request::paramString('interests', plaintext: true));
 			$avoid = trim(Minz_Request::paramString('avoid', plaintext: true));
+			$systemPrompt = trim(Minz_Request::paramString('system_prompt', plaintext: true));
 			$threshold = max(0, min(10, Minz_Request::paramInt('threshold')));
 			$maxContentLength = max(500, min(30000, Minz_Request::paramInt('max_content_length')));
 			$batchSize = max(1, min(20, Minz_Request::paramInt('batch_size')));
@@ -101,6 +102,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$this->setUserConfigurationValue('fallback_model', $fallbackModel);
 			$this->setUserConfigurationValue('fallback_timeout', $fallbackTimeout);
 			$this->setUserConfigurationValue('interests', $interests);
+			$this->setUserConfigurationValue('system_prompt', $systemPrompt);
 			$this->setUserConfigurationValue('avoid', $avoid);
 			$this->setUserConfigurationValue('threshold', $threshold);
 			$this->setUserConfigurationValue('max_content_length', $maxContentLength);
@@ -159,7 +161,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			'fallback_enabled' => false, 'fallback_api_url' => '', 'fallback_api_key' => '',
 			'fallback_model' => '', 'fallback_timeout' => self::DEFAULT_TIMEOUT,
 			'primary_cooldown_until' => 0,
-			'interests' => '', 'avoid' => '', 'threshold' => 8,
+			'interests' => '', 'avoid' => '', 'system_prompt' => '', 'threshold' => 8,
 			'max_content_length' => self::DEFAULT_MAX_CONTENT_LENGTH,
 			'batch_size' => self::DEFAULT_BATCH_SIZE, 'timeout' => self::DEFAULT_TIMEOUT,
 			'enable_tags' => true, 'feed_selection_mode' => 'exclude',
