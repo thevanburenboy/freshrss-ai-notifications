@@ -5,39 +5,36 @@ declare(strict_types=1);
 require_once __DIR__ . '/Services/Database.php';
 require_once __DIR__ . '/Services/Classifier.php';
 
-/**
- * FreshRSS AI Notifications.
- *
- * Version 0.1.0 implements the first milestone:
- * - Per-user OpenAI-compatible API settings and natural-language preferences.
- * - A lightweight queue populated during article import.
- * - Classification on the next FreshRSS user-maintenance pass.
- * - Optional, namespaced FreshRSS tags and persisted score/explanation.
- *
- * ntfy delivery and feedback-driven learning are intentionally scheduled for
- * later releases. No external worker or additional database is required.
- */
+/** FreshRSS AI Notifications: per-user classification, filtering and feedback. */
 final class AINotificationsExtension extends Minz_Extension {
 	private const DEFAULT_MODEL = 'gpt-4o-mini';
 	private const DEFAULT_TIMEOUT = 45;
 	private const DEFAULT_MAX_CONTENT_LENGTH = 6000;
 	private const DEFAULT_BATCH_SIZE = 5;
 	private const TAG_PREFIX = 'AI: ';
+	private bool $processingQueue = false;
+	private bool $schemaReady = false;
 
 	#[\Override]
 	public function init(): void {
 		parent::init();
-
 		$this->ensureDefaults();
+		$this->schemaReady = $this->ensureSchema();
 		$this->registerHook(Minz_HookType::EntryBeforeAdd, $this->queueArticle(...), 10);
 		$this->registerHook(Minz_HookType::FreshrssUserMaintenance, $this->processQueue(...));
+		$this->registerHook(Minz_HookType::FeedsAfterActualize, $this->afterFeedsActualize(...));
+		Minz_View::appendScript($this->getFileUrl('feed-selection.js'));
 	}
 
 	#[\Override]
 	public function install(): string|true {
 		try {
 			$db = new AINotificationsDatabase();
-			return $db->installSchema() ? true : 'Could not create AI Notifications database tables. Check the FreshRSS log.';
+			$ok = $db->installSchema();
+			if ($ok) {
+				$this->setUserConfigurationValue('db_schema_version', 2);
+			}
+			return $ok ? true : 'Could not create AI Notifications database tables. Check the FreshRSS log.';
 		} catch (Throwable $e) {
 			Minz_Log::error('AI Notifications install failed: ' . $e->getMessage());
 			return 'Could not initialize AI Notifications storage: ' . $e->getMessage();
@@ -46,64 +43,128 @@ final class AINotificationsExtension extends Minz_Extension {
 
 	#[\Override]
 	public function handleConfigureAction(): void {
+		// Feedback forms are separate from the settings form and must not rewrite settings.
+		$feedbackValue = trim(Minz_Request::paramString('feedback_value', plaintext: true));
+		if ($feedbackValue !== '') {
+			try {
+				$db = new AINotificationsDatabase();
+				$db->saveFeedback(
+					Minz_Request::paramInt('feedback_feed_id'),
+					Minz_Request::paramString('feedback_guid', plaintext: true),
+					Minz_Request::paramString('feedback_entry_id', plaintext: true) ?: null,
+					$feedbackValue
+				);
+				Minz_Request::good('Article feedback saved.', [
+					'c' => 'extension', 'a' => 'configure', 'params' => ['e' => urlencode($this->getName())],
+				]);
+			} catch (Throwable $e) {
+				Minz_Log::warning('AI Notifications could not save article feedback: ' . $e->getMessage());
+				Minz_Request::bad('Could not save article feedback.', [
+					'c' => 'extension', 'a' => 'configure', 'params' => ['e' => urlencode($this->getName())],
+				]);
+			}
+			return;
+		}
+
 		if (Minz_Request::isPost()) {
-			$apiUrl = trim(Minz_Request::paramString('api_url', plaintext: true));
-			$apiUrl = preg_replace('#/chat/completions/?$#i', '', rtrim($apiUrl, '/')) ?? $apiUrl;
+			$apiUrl = $this->normalizeApiUrl(Minz_Request::paramString('api_url', plaintext: true));
 			$apiKey = trim(Minz_Request::paramString('api_key', plaintext: true));
 			$model = trim(Minz_Request::paramString('model', plaintext: true));
+			$fallbackEnabled = Minz_Request::paramBoolean('fallback_enabled');
+			$fallbackUrl = $this->normalizeApiUrl(Minz_Request::paramString('fallback_api_url', plaintext: true));
+			$fallbackKey = trim(Minz_Request::paramString('fallback_api_key', plaintext: true));
+			$fallbackModel = trim(Minz_Request::paramString('fallback_model', plaintext: true));
 			$interests = trim(Minz_Request::paramString('interests', plaintext: true));
 			$avoid = trim(Minz_Request::paramString('avoid', plaintext: true));
 			$threshold = max(0, min(10, Minz_Request::paramInt('threshold')));
 			$maxContentLength = max(500, min(30000, Minz_Request::paramInt('max_content_length')));
 			$batchSize = max(1, min(20, Minz_Request::paramInt('batch_size')));
 			$timeout = max(5, min(180, Minz_Request::paramInt('timeout')));
+			$fallbackTimeout = max(5, min(180, Minz_Request::paramInt('fallback_timeout')));
 
-			if ($apiUrl !== '' && !filter_var($apiUrl, FILTER_VALIDATE_URL)) {
-				Minz_Request::bad('The API base URL must be a valid HTTP or HTTPS URL.', [
-					'c' => 'extension', 'a' => 'configure', 'params' => ['e' => urlencode($this->getName())],
-				]);
+			if (!$this->validApiUrl($apiUrl) || ($fallbackUrl !== '' && !$this->validApiUrl($fallbackUrl))) {
+				Minz_Request::bad('API base URLs must be valid HTTP or HTTPS URLs.', $this->configureRedirect());
 				return;
 			}
-			if ($apiUrl !== '' && !in_array(strtolower((string)parse_url($apiUrl, PHP_URL_SCHEME)), ['http', 'https'], true)) {
-				Minz_Request::bad('The API URL must use HTTP or HTTPS.', [
-					'c' => 'extension', 'a' => 'configure', 'params' => ['e' => urlencode($this->getName())],
-				]);
+			if ($fallbackEnabled && ($fallbackUrl === '' || $fallbackModel === '')) {
+				Minz_Request::bad('Enable fallback only after providing its API URL and model.', $this->configureRedirect());
 				return;
 			}
 
 			$this->setUserConfigurationValue('api_url', $apiUrl);
 			$this->setUserConfigurationValue('api_key', $apiKey);
 			$this->setUserConfigurationValue('model', $model !== '' ? $model : self::DEFAULT_MODEL);
+			$this->setUserConfigurationValue('timeout', $timeout);
+			$this->setUserConfigurationValue('fallback_enabled', $fallbackEnabled);
+			$this->setUserConfigurationValue('fallback_api_url', $fallbackUrl);
+			$this->setUserConfigurationValue('fallback_api_key', $fallbackKey);
+			$this->setUserConfigurationValue('fallback_model', $fallbackModel);
+			$this->setUserConfigurationValue('fallback_timeout', $fallbackTimeout);
 			$this->setUserConfigurationValue('interests', $interests);
 			$this->setUserConfigurationValue('avoid', $avoid);
 			$this->setUserConfigurationValue('threshold', $threshold);
 			$this->setUserConfigurationValue('max_content_length', $maxContentLength);
 			$this->setUserConfigurationValue('batch_size', $batchSize);
-			$this->setUserConfigurationValue('timeout', $timeout);
 			$this->setUserConfigurationValue('enable_tags', Minz_Request::paramBoolean('enable_tags'));
+			$this->setUserConfigurationValue('feed_selection_mode', Minz_Request::paramString('feed_selection_mode', plaintext: true) === 'include' ? 'include' : 'exclude');
 
-			Minz_Request::good('AI Notifications settings saved.', [
-				'c' => 'extension', 'a' => 'configure', 'params' => ['e' => urlencode($this->getName())],
-			]);
+			$selectionJson = Minz_Request::paramString('feed_selection_json', plaintext: true);
+			$selection = json_decode($selectionJson, true);
+			if (is_array($selection)) {
+				$this->setUserConfigurationValue('feed_selection', json_encode($this->sanitizeFeedSelection($selection), JSON_UNESCAPED_SLASHES));
+			}
+
+			Minz_Request::good('AI Notifications settings saved.', $this->configureRedirect());
 		}
 
 		$this->ensureDefaults();
 	}
 
+	private function configureRedirect(): array {
+		return ['c' => 'extension', 'a' => 'configure', 'params' => ['e' => urlencode($this->getName())]];
+	}
+
+	private function normalizeApiUrl(string $url): string {
+		$url = rtrim(trim($url), '/');
+		return preg_replace('#/chat/completions$#i', '', $url) ?? $url;
+	}
+
+	private function validApiUrl(string $url): bool {
+		if ($url === '') {
+			return true;
+		}
+		return filter_var($url, FILTER_VALIDATE_URL) !== false &&
+			in_array(strtolower((string)parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true);
+	}
+
+	private function ensureSchema(): bool {
+		if (($this->getUserConfigurationInt('db_schema_version') ?? 0) >= 2) {
+			return true;
+		}
+		try {
+			$ok = (new AINotificationsDatabase())->installSchema();
+			if ($ok) {
+				$this->setUserConfigurationValue('db_schema_version', 2);
+			}
+			return $ok;
+		} catch (Throwable $e) {
+			Minz_Log::error('AI Notifications schema migration failed: ' . $e->getMessage());
+			return false;
+		}
+	}
+
 	private function ensureDefaults(): void {
 		$defaults = [
-			'api_url' => '',
-			'api_key' => '',
-			'model' => self::DEFAULT_MODEL,
-			'interests' => '',
-			'avoid' => '',
-			'threshold' => 8,
+			'api_url' => '', 'api_key' => '', 'model' => self::DEFAULT_MODEL,
+			'fallback_enabled' => false, 'fallback_api_url' => '', 'fallback_api_key' => '',
+			'fallback_model' => '', 'fallback_timeout' => self::DEFAULT_TIMEOUT,
+			'primary_cooldown_until' => 0,
+			'interests' => '', 'avoid' => '', 'threshold' => 8,
 			'max_content_length' => self::DEFAULT_MAX_CONTENT_LENGTH,
-			'batch_size' => self::DEFAULT_BATCH_SIZE,
-			'timeout' => self::DEFAULT_TIMEOUT,
-			'enable_tags' => true,
+			'batch_size' => self::DEFAULT_BATCH_SIZE, 'timeout' => self::DEFAULT_TIMEOUT,
+			'enable_tags' => true, 'feed_selection_mode' => 'exclude',
+			'feed_selection' => '{"categories":{},"feeds":{}}',
 		];
-
 		foreach ($defaults as $key => $value) {
 			if ($this->getUserConfigurationValue($key) === null) {
 				$this->setUserConfigurationValue($key, $value);
@@ -111,75 +172,167 @@ final class AINotificationsExtension extends Minz_Extension {
 		}
 	}
 
-	/** Queue only the small identifying fields; article content stays in FreshRSS. */
+	/** @return list<array{id:int,name:string,feeds:list<array{id:int,name:string}>}> */
+	public function getFeedSelectionGroups(): array {
+		$groups = [];
+		$categories = FreshRSS_Factory::createCategoryDao()->listSortedCategories(prePopulateFeeds: true);
+		foreach ($categories as $category) {
+			$feeds = [];
+			foreach ($category->feeds() as $feed) {
+				$feeds[] = ['id' => $feed->id(), 'name' => html_entity_decode($feed->name(), ENT_QUOTES | ENT_HTML5, 'UTF-8')];
+			}
+			$groups[] = [
+				'id' => $category->id(),
+				'name' => html_entity_decode($category->name(), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+				'feeds' => $feeds,
+			];
+		}
+		return $groups;
+	}
+
+	/** @return array{categories:array<string,bool>,feeds:array<string,bool>} */
+	public function getFeedSelectionRules(): array {
+		$raw = $this->getUserConfigurationString('feed_selection') ?? '';
+		$decoded = json_decode($raw, true);
+		return $this->sanitizeFeedSelection(is_array($decoded) ? $decoded : []);
+	}
+
+	/** @param array<string,mixed> $selection
+	 *  @return array{categories:array<string,bool>,feeds:array<string,bool>}
+	 */
+	private function sanitizeFeedSelection(array $selection): array {
+		$clean = ['categories' => [], 'feeds' => []];
+		foreach (['categories', 'feeds'] as $kind) {
+			$values = is_array($selection[$kind] ?? null) ? $selection[$kind] : [];
+			foreach ($values as $id => $selected) {
+				if (ctype_digit((string)$id) && (int)$id > 0) {
+					$clean[$kind][(string)(int)$id] = (bool)$selected;
+				}
+			}
+		}
+		return $clean;
+	}
+
+	public function isFeedSelectedForDisplay(int $feedId, int $categoryId): bool {
+		return $this->feedIsSelected($feedId, $categoryId);
+	}
+
+	private function feedIsSelected(int $feedId, int $categoryId): bool {
+		$rules = $this->getFeedSelectionRules();
+		$feedKey = (string)$feedId;
+		$categoryKey = (string)$categoryId;
+		if (array_key_exists($feedKey, $rules['feeds'])) {
+			return $rules['feeds'][$feedKey];
+		}
+		return $rules['categories'][$categoryKey] ?? false;
+	}
+
+	private function shouldProcessFeed(int $feedId, int $categoryId): bool {
+		$selected = $this->feedIsSelected($feedId, $categoryId);
+		$mode = $this->getUserConfigurationString('feed_selection_mode') ?? 'exclude';
+		return $mode === 'include' ? $selected : !$selected;
+	}
+
+	/** Queue only identifiers; AI calls are made after FreshRSS commits imported entries. */
 	public function queueArticle(FreshRSS_Entry $entry): FreshRSS_Entry {
-		if (!$this->isReadyForClassification()) {
+		if (!$this->schemaReady || !$this->isReadyForClassification()) {
 			return $entry;
 		}
-
 		$feedId = $entry->feedId();
 		$guid = trim($entry->guid());
 		if ($feedId <= 0 || $guid === '') {
 			return $entry;
 		}
-
 		try {
-			$db = new AINotificationsDatabase();
-			$db->enqueue($feedId, $guid);
+			$feed = FreshRSS_Factory::createFeedDao()->searchById($feedId);
+			if ($feed === null || !$this->shouldProcessFeed($feedId, $feed->categoryId())) {
+				return $entry;
+			}
+			(new AINotificationsDatabase())->enqueue($feedId, $guid);
 		} catch (Throwable $e) {
 			Minz_Log::warning('AI Notifications could not queue article: ' . $e->getMessage());
 		}
 		return $entry;
 	}
 
-	/** Process jobs left by a previous import cycle for the current FreshRSS user. */
+	/** Run once before refresh to recover old work and again after refresh for newly committed articles. */
+	public function afterFeedsActualize(array $feeds, int $nbNewArticles): void {
+		$this->processQueue();
+	}
+
+	/** Drain all currently eligible batches; batch_size controls claim size, not work per cron run. */
 	public function processQueue(): void {
-		if (!$this->isReadyForClassification()) {
+		if ($this->processingQueue || !$this->schemaReady || !$this->isReadyForClassification()) {
 			return;
 		}
-
+		$this->processingQueue = true;
 		try {
 			$db = new AINotificationsDatabase();
-			$jobs = $db->claimBatch($this->getUserConfigurationInt('batch_size') ?? self::DEFAULT_BATCH_SIZE);
-			if ($jobs === []) {
-				return;
-			}
+			$batchSize = max(1, min(20, $this->getUserConfigurationInt('batch_size') ?? self::DEFAULT_BATCH_SIZE));
 			$entryDao = FreshRSS_Factory::createEntryDao();
+			$feedDao = FreshRSS_Factory::createFeedDao();
 			$classifier = new AINotificationsClassifier($this);
 
-			foreach ($jobs as $job) {
-				try {
-					$entry = $entryDao->searchByGuid((int)$job['feed_id'], (string)$job['guid']);
-					if (!$entry instanceof FreshRSS_Entry) {
-						$db->retry((int)$job['id'], (int)$job['attempts'], 'Article is not yet present in the main FreshRSS entry table.');
-						continue;
-					}
+			while (true) {
+				$jobs = $db->claimBatch($batchSize);
+				if ($jobs === []) {
+					break;
+				}
 
-					$result = $classifier->classify($entry);
-					if ($result === null) {
-						$db->retry((int)$job['id'], (int)$job['attempts'], 'The AI endpoint returned an invalid response or could not be reached.');
-						continue;
-					}
+				foreach ($jobs as $job) {
+					try {
+						$feedId = (int)$job['feed_id'];
+						$entry = $entryDao->searchByGuid($feedId, (string)$job['guid']);
+						if (!$entry instanceof FreshRSS_Entry) {
+							$db->retry((int)$job['id'], (int)$job['attempts'], 'Article is not yet present in the main FreshRSS entry table.');
+							continue;
+						}
 
-					$this->applyClassification($entry, $result);
-					if (!$entryDao->updateEntry($entry->toArray())) {
-						$db->retry((int)$job['id'], (int)$job['attempts'], 'FreshRSS could not save the article classification.');
-						continue;
-					}
+						$feed = $feedDao->searchById($feedId);
+						if ($feed === null || !$this->shouldProcessFeed($feedId, $feed->categoryId())) {
+							$db->skip((int)$job['id'], 'Feed is excluded by the current AI Notifications feed-selection rules.');
+							continue;
+						}
+						$entry->_feed($feed);
 
-					$db->saveResult(
-						$entry,
-						$result,
-						$this->getUserConfigurationString('model') ?? self::DEFAULT_MODEL,
-						$this->getUserConfigurationInt('threshold') ?? 8
-					);
-					$db->complete((int)$job['id']);
-				} catch (Throwable $e) {
-					$db->retry((int)$job['id'], (int)$job['attempts'], $e->getMessage());
+						$result = $classifier->classify($entry);
+						if ($result === null) {
+							$db->retry((int)$job['id'], (int)$job['attempts'], 'Both configured AI providers failed or returned an invalid classification.');
+							continue;
+						}
+
+						$this->applyClassification($entry, $result);
+						if (!$entryDao->updateEntry($entry->toArray())) {
+							$db->retry((int)$job['id'], (int)$job['attempts'], 'FreshRSS could not save the article classification.');
+							continue;
+						}
+
+						$db->saveResult($entry, $result, $this->getUserConfigurationInt('threshold') ?? 8);
+						$db->complete((int)$job['id']);
+					} catch (Throwable $e) {
+						$db->retry((int)$job['id'], (int)$job['attempts'], $e->getMessage());
+					}
 				}
 			}
+
+			// Continue claiming batches until no due jobs remain. Failed jobs have a future retry time.
 		} catch (Throwable $e) {
 			Minz_Log::error('AI Notifications queue worker failed: ' . $e->getMessage());
+		} finally {
+			$this->processingQueue = false;
+		}
+	}
+
+	/** @return list<array<string,mixed>> */
+	public function getRecentResults(): array {
+		if (!$this->schemaReady) {
+			return [];
+		}
+		try {
+			return (new AINotificationsDatabase())->listRecentResults(30);
+		} catch (Throwable $e) {
+			Minz_Log::warning('AI Notifications could not load classification history: ' . $e->getMessage());
+			return [];
 		}
 	}
 
@@ -188,20 +341,15 @@ final class AINotificationsExtension extends Minz_Extension {
 			trim($this->getUserConfigurationString('interests') ?? '') !== '';
 	}
 
-	/** @param array{score:int,topics:list<string>,reason:string,interest_matches:list<string>} $result */
+	/** @param array{score:int,topics:list<string>,reason:string,interest_matches:list<string>,provider:string,model:string} $result */
 	private function applyClassification(FreshRSS_Entry $entry, array $result): void {
 		$entry->_attribute($this->getEntrypoint(), [
-			'score' => $result['score'],
-			'topics' => $result['topics'],
-			'reason' => $result['reason'],
-			'classified_at' => date(DATE_ATOM),
+			'score' => $result['score'], 'topics' => $result['topics'],
+			'reason' => $result['reason'], 'classified_at' => date(DATE_ATOM),
 		]);
-
 		if (!($this->getUserConfigurationBool('enable_tags') ?? true)) {
 			return;
 		}
-
-		// AI: is a reserved namespace. All existing non-AI tags are preserved.
 		$tags = array_values(array_filter(
 			$entry->tags(),
 			static fn(string $tag): bool => !str_starts_with(htmlspecialchars_decode($tag, ENT_QUOTES), self::TAG_PREFIX)

@@ -2,10 +2,7 @@
 
 declare(strict_types=1);
 
-/**
- * Storage for the current FreshRSS user.
- * Minz_ModelPdo applies FreshRSS's per-user PostgreSQL table prefix to `_...` names.
- */
+/** Storage for the current FreshRSS user. */
 final class AINotificationsDatabase extends Minz_ModelPdo {
 	public function installSchema(): bool {
 		$sql = [
@@ -29,14 +26,29 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 				entry_id VARCHAR(32) NULL,
 				feed_id INTEGER NOT NULL,
 				guid TEXT NOT NULL,
+				entry_title TEXT NOT NULL DEFAULT '',
+				entry_link TEXT NOT NULL DEFAULT '',
+				feed_name TEXT NOT NULL DEFAULT '',
 				score SMALLINT NOT NULL,
 				topics TEXT NOT NULL,
 				reason TEXT NOT NULL,
 				interest_matches TEXT NOT NULL,
 				decision VARCHAR(16) NOT NULL,
+				provider VARCHAR(32) NOT NULL DEFAULT 'primary',
 				model VARCHAR(255) NOT NULL,
 				content_hash CHAR(40) NOT NULL,
 				classified_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+				UNIQUE (feed_id, guid)
+			)
+			SQL,
+			<<<'SQL'
+			CREATE TABLE IF NOT EXISTS `_ai_notifications_feedback` (
+				id BIGSERIAL PRIMARY KEY,
+				feed_id INTEGER NOT NULL,
+				guid TEXT NOT NULL,
+				entry_id VARCHAR(32) NULL,
+				feedback VARCHAR(32) NOT NULL,
+				created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 				UNIQUE (feed_id, guid)
 			)
 			SQL,
@@ -49,26 +61,35 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 				return false;
 			}
 		}
+
+		// Additive migrations for installations that already have the 0.1.0 results table.
+		$migrations = [
+			'ALTER TABLE `_ai_notifications_results` ADD COLUMN IF NOT EXISTS entry_title TEXT NOT NULL DEFAULT \'\'',
+			'ALTER TABLE `_ai_notifications_results` ADD COLUMN IF NOT EXISTS entry_link TEXT NOT NULL DEFAULT \'\'',
+			'ALTER TABLE `_ai_notifications_results` ADD COLUMN IF NOT EXISTS feed_name TEXT NOT NULL DEFAULT \'\'',
+			'ALTER TABLE `_ai_notifications_results` ADD COLUMN IF NOT EXISTS provider VARCHAR(32) NOT NULL DEFAULT \'primary\'',
+		];
+		foreach ($migrations as $statement) {
+			if ($this->pdo->exec($statement) === false) {
+				Minz_Log::error('AI Notifications schema migration failed: ' . json_encode($this->pdo->errorInfo()));
+				return false;
+			}
+		}
 		return true;
 	}
 
 	public function enqueue(int $feedId, string $guid): void {
-		$sql = <<<'SQL'
+		$statement = $this->pdo->prepare(<<<'SQL'
 			INSERT INTO `_ai_notifications_queue` (feed_id, guid)
 			VALUES (:feed_id, :guid)
 			ON CONFLICT (feed_id, guid) DO NOTHING
-			SQL;
-		$statement = $this->pdo->prepare($sql);
+			SQL);
 		$statement->execute([':feed_id' => $feedId, ':guid' => $guid]);
 	}
 
 	/** @return list<array{id:int,feed_id:int,guid:string,attempts:int}> */
 	public function claimBatch(int $limit): array {
-		$limit = max(1, min(20, $limit));
-
-		// Recover jobs left in "processing" if PHP or the container stopped mid-batch.
-		// Two hours exceeds the worst-case duration of the configured batch at the
-		// maximum per-request timeout, avoiding accidental concurrent re-claims.
+		$limit = max(1, min(100, $limit));
 		$this->pdo->exec(<<<'SQL'
 			UPDATE `_ai_notifications_queue`
 			SET status = 'pending', updated_at = CURRENT_TIMESTAMP,
@@ -77,7 +98,7 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 				AND updated_at < CURRENT_TIMESTAMP - INTERVAL '2 hours'
 			SQL);
 
-		$sql = <<<'SQL'
+		$statement = $this->pdo->prepare(<<<'SQL'
 			WITH picked AS (
 				SELECT id
 				FROM `_ai_notifications_queue`
@@ -91,8 +112,7 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 			FROM picked
 			WHERE jobs.id = picked.id
 			RETURNING jobs.id, jobs.feed_id, jobs.guid, jobs.attempts
-			SQL;
-		$statement = $this->pdo->prepare($sql);
+			SQL);
 		$statement->bindValue(':limit', $limit, PDO::PARAM_INT);
 		$statement->execute();
 		$rows = $statement->fetchAll(PDO::FETCH_ASSOC);
@@ -106,6 +126,15 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 			WHERE id = :id
 			SQL);
 		$statement->execute([':id' => $jobId]);
+	}
+
+	public function skip(int $jobId, string $reason): void {
+		$statement = $this->pdo->prepare(<<<'SQL'
+			UPDATE `_ai_notifications_queue`
+			SET status = 'skipped', last_error = :reason, updated_at = CURRENT_TIMESTAMP
+			WHERE id = :id
+			SQL);
+		$statement->execute([':id' => $jobId, ':reason' => mb_substr($reason, 0, 500)]);
 	}
 
 	public function retry(int $jobId, int $previousAttempts, string $error): void {
@@ -132,23 +161,30 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 		Minz_Log::warning('AI Notifications job ' . $jobId . ' ' . ($failed ? 'failed permanently' : 'will retry') . ': ' . $error);
 	}
 
-	/** @param array{score:int,topics:list<string>,reason:string,interest_matches:list<string>} $result */
-	public function saveResult(FreshRSS_Entry $entry, array $result, string $model, int $threshold): void {
+	/** @param array{score:int,topics:list<string>,reason:string,interest_matches:list<string>,provider:string,model:string} $result */
+	public function saveResult(FreshRSS_Entry $entry, array $result, int $threshold): void {
 		$content = strip_tags($entry->content());
 		$contentHash = sha1($entry->title() . "\n" . $content . "\n" . $entry->link());
 		$decision = $result['score'] >= $threshold ? 'notify' : 'skip';
+		$feedName = html_entity_decode($entry->feed()?->name() ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8');
 		$statement = $this->pdo->prepare(<<<'SQL'
 			INSERT INTO `_ai_notifications_results`
-				(entry_id, feed_id, guid, score, topics, reason, interest_matches, decision, model, content_hash, classified_at)
+				(entry_id, feed_id, guid, entry_title, entry_link, feed_name, score, topics, reason,
+				 interest_matches, decision, provider, model, content_hash, classified_at)
 			VALUES
-				(:entry_id, :feed_id, :guid, :score, :topics, :reason, :interest_matches, :decision, :model, :content_hash, CURRENT_TIMESTAMP)
+				(:entry_id, :feed_id, :guid, :entry_title, :entry_link, :feed_name, :score, :topics, :reason,
+				 :interest_matches, :decision, :provider, :model, :content_hash, CURRENT_TIMESTAMP)
 			ON CONFLICT (feed_id, guid) DO UPDATE SET
 				entry_id = EXCLUDED.entry_id,
+				entry_title = EXCLUDED.entry_title,
+				entry_link = EXCLUDED.entry_link,
+				feed_name = EXCLUDED.feed_name,
 				score = EXCLUDED.score,
 				topics = EXCLUDED.topics,
 				reason = EXCLUDED.reason,
 				interest_matches = EXCLUDED.interest_matches,
 				decision = EXCLUDED.decision,
+				provider = EXCLUDED.provider,
 				model = EXCLUDED.model,
 				content_hash = EXCLUDED.content_hash,
 				classified_at = CURRENT_TIMESTAMP
@@ -157,13 +193,56 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 			':entry_id' => $entry->id(),
 			':feed_id' => $entry->feedId(),
 			':guid' => $entry->guid(),
+			':entry_title' => html_entity_decode($entry->title(), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+			':entry_link' => html_entity_decode($entry->link(), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+			':feed_name' => $feedName,
 			':score' => $result['score'],
 			':topics' => json_encode($result['topics'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
 			':reason' => $result['reason'],
 			':interest_matches' => json_encode($result['interest_matches'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
 			':decision' => $decision,
-			':model' => $model,
+			':provider' => $result['provider'],
+			':model' => $result['model'],
 			':content_hash' => $contentHash,
+		]);
+	}
+
+	/** @return list<array<string,mixed>> */
+	public function listRecentResults(int $limit = 30): array {
+		$limit = max(1, min(100, $limit));
+		$sql = <<<SQL
+			SELECT r.entry_id, r.feed_id, r.guid, r.entry_title, r.entry_link, r.feed_name,
+				r.score, r.reason, r.decision, r.provider, r.model, r.classified_at,
+				f.feedback, f.created_at AS feedback_at
+			FROM `_ai_notifications_results` r
+			LEFT JOIN `_ai_notifications_feedback` f
+				ON f.feed_id = r.feed_id AND f.guid = r.guid
+			ORDER BY r.classified_at DESC
+			LIMIT {$limit}
+			SQL;
+		$statement = $this->pdo->query($sql);
+		$rows = $statement === false ? false : $statement->fetchAll(PDO::FETCH_ASSOC);
+		return is_array($rows) ? $rows : [];
+	}
+
+	public function saveFeedback(int $feedId, string $guid, ?string $entryId, string $feedback): void {
+		$allowed = ['glad_skipped', 'wish_notified', 'good_notification', 'bad_notification'];
+		if (!in_array($feedback, $allowed, true)) {
+			throw new InvalidArgumentException('Unsupported AI Notifications feedback value.');
+		}
+		$statement = $this->pdo->prepare(<<<'SQL'
+			INSERT INTO `_ai_notifications_feedback` (feed_id, guid, entry_id, feedback, created_at)
+			VALUES (:feed_id, :guid, :entry_id, :feedback, CURRENT_TIMESTAMP)
+			ON CONFLICT (feed_id, guid) DO UPDATE SET
+				entry_id = EXCLUDED.entry_id,
+				feedback = EXCLUDED.feedback,
+				created_at = CURRENT_TIMESTAMP
+			SQL);
+		$statement->execute([
+			':feed_id' => $feedId,
+			':guid' => $guid,
+			':entry_id' => $entryId,
+			':feedback' => $feedback,
 		]);
 	}
 }

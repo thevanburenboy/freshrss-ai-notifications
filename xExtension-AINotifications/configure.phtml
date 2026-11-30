@@ -3,15 +3,21 @@
 declare(strict_types=1);
 /** @var AINotificationsExtension $this */
 $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$groups = $this->getFeedSelectionGroups();
+$rules = $this->getFeedSelectionRules();
+$selectionMode = $this->getUserConfigurationString('feed_selection_mode') ?? 'exclude';
+$selectionJson = json_encode($rules, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+$recentResults = $this->getRecentResults();
+$configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()));
 ?>
-<form action="<?= _url('extension', 'configure', 'e', urlencode($this->getName())) ?>" method="post">
+<form action="<?= $configureUrl ?>" method="post" id="ai-notifications-settings">
 	<input type="hidden" name="_csrf" value="<?= FreshRSS_Auth::csrfToken() ?>" />
 
-	<legend>AI provider</legend>
+	<legend>Primary AI provider</legend>
 	<div class="form-group">
 		<label class="group-name" for="api_url">OpenAI-compatible API base URL</label>
 		<div class="group-controls">
-			<input type="url" name="api_url" id="api_url" class="w100" placeholder="https://openwebui.example.com/api/v1" value="<?= $escape($this->getUserConfigurationString('api_url') ?? '') ?>" />
+			<input type="url" name="api_url" id="api_url" class="w100" placeholder="https://openrouter.ai/api/v1" value="<?= $escape($this->getUserConfigurationString('api_url') ?? '') ?>" />
 			<p class="help">Enter the API base URL, not the /chat/completions endpoint. Leave blank to pause classification.</p>
 		</div>
 	</div>
@@ -19,7 +25,6 @@ $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTE
 		<label class="group-name" for="api_key">API key</label>
 		<div class="group-controls">
 			<input type="password" name="api_key" id="api_key" class="w100" autocomplete="new-password" value="<?= $escape($this->getUserConfigurationString('api_key') ?? '') ?>" />
-			<p class="help">Optional for local endpoints that do not require authentication. Stored in this FreshRSS user's configuration.</p>
 		</div>
 	</div>
 	<div class="form-group">
@@ -29,9 +34,43 @@ $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTE
 		</div>
 	</div>
 	<div class="form-group">
-		<label class="group-name" for="timeout">Request timeout (seconds)</label>
+		<label class="group-name" for="timeout">Primary request timeout (seconds)</label>
 		<div class="group-controls">
 			<input type="number" name="timeout" id="timeout" min="5" max="180" value="<?= $this->getUserConfigurationInt('timeout') ?? 45 ?>" />
+		</div>
+	</div>
+
+	<legend>Fallback AI provider</legend>
+	<div class="form-group">
+		<label class="group-name" for="fallback_enabled">Enable automatic fallback</label>
+		<div class="group-controls">
+			<input type="checkbox" name="fallback_enabled" id="fallback_enabled" value="1" <?= ($this->getUserConfigurationBool('fallback_enabled') ?? false) ? 'checked' : '' ?> />
+			<p class="help">If the primary provider fails, times out, is rate-limited, or returns an invalid response, retry the same article with this provider. A primary-provider cooldown prevents repeatedly hitting a provider that is temporarily unavailable.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="fallback_api_url">Fallback API base URL</label>
+		<div class="group-controls">
+			<input type="url" name="fallback_api_url" id="fallback_api_url" class="w100" placeholder="http://192.168.1.50:11434/v1" value="<?= $escape($this->getUserConfigurationString('fallback_api_url') ?? '') ?>" />
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="fallback_api_key">Fallback API key</label>
+		<div class="group-controls">
+			<input type="password" name="fallback_api_key" id="fallback_api_key" class="w100" autocomplete="new-password" value="<?= $escape($this->getUserConfigurationString('fallback_api_key') ?? '') ?>" />
+			<p class="help">Optional for local Ollama or other endpoints that do not require authentication.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="fallback_model">Fallback model</label>
+		<div class="group-controls">
+			<input type="text" name="fallback_model" id="fallback_model" class="w100" value="<?= $escape($this->getUserConfigurationString('fallback_model') ?? '') ?>" />
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="fallback_timeout">Fallback request timeout (seconds)</label>
+		<div class="group-controls">
+			<input type="number" name="fallback_timeout" id="fallback_timeout" min="5" max="180" value="<?= $this->getUserConfigurationInt('fallback_timeout') ?? 45 ?>" />
 		</div>
 	</div>
 
@@ -40,15 +79,57 @@ $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTE
 		<label class="group-name" for="interests">What kinds of articles do you want to hear about?</label>
 		<div class="group-controls">
 			<textarea name="interests" id="interests" class="w100" rows="9" placeholder="I am interested in... Describe subjects, developments, projects, and the kinds of stories you find worthwhile. Write naturally; this does not need to be a list of keywords."><?= $escape($this->getUserConfigurationString('interests') ?? '') ?></textarea>
-			<p class="help">This natural-language profile is the primary source of truth for relevance scoring. Related concepts can count even when you do not list every keyword. Only articles arriving after the extension is enabled and configured are processed in version 0.1.0.</p>
+			<p class="help">This natural-language profile is the primary source of truth for relevance scoring. Related concepts can count even when you do not list every keyword.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="avoid">What should the system generally avoid?</label>
 		<div class="group-controls">
 			<textarea name="avoid" id="avoid" class="w100" rows="4" placeholder="I am less interested in... Generic marketing, minor maintenance releases, repetitive coverage, etc."><?= $escape($this->getUserConfigurationString('avoid') ?? '') ?></textarea>
-			<p class="help">Optional. These are natural-language negative preferences, not required tags.</p>
+			<p class="help">Optional natural-language negative preferences. These are separate from AI-generated article tags.</p>
 		</div>
+	</div>
+
+	<legend>Feed selection</legend>
+	<div class="form-group">
+		<label class="group-name">How should selected feeds be treated?</label>
+		<div class="group-controls">
+			<label><input type="radio" name="feed_selection_mode" value="include" <?= $selectionMode === 'include' ? 'checked' : '' ?> /> Inclusion list: process only selected feeds</label><br />
+			<label><input type="radio" name="feed_selection_mode" value="exclude" <?= $selectionMode !== 'include' ? 'checked' : '' ?> /> Exclusion list: process everything except selected feeds</label>
+			<p class="help">Select a category to apply the rule to all its feeds. Individual feed choices can override their category. New feeds inherit their category's rule.</p>
+		</div>
+	</div>
+	<input type="hidden" name="feed_selection_json" id="feed_selection_json" value="<?= $escape(is_string($selectionJson) ? $selectionJson : '{"categories":{},"feeds":{}}') ?>" />
+	<div id="ai-feed-selection" data-selection="<?= $escape(is_string($selectionJson) ? $selectionJson : '{"categories":{},"feeds":{}}') ?>">
+		<?php if ($groups === []): ?>
+			<p class="help">FreshRSS did not return any feed categories.</p>
+		<?php endif; ?>
+		<?php foreach ($groups as $group): ?>
+			<?php
+			$selectedCount = 0;
+			foreach ($group['feeds'] as $feedItem) {
+				if ($this->isFeedSelectedForDisplay($feedItem['id'], $group['id'])) {
+					$selectedCount++;
+				}
+			}
+			$feedCount = count($group['feeds']);
+			?>
+			<details class="box" style="margin: .6em 0; padding: .6em; border: 1px solid var(--border-color, #888); border-radius: 5px;">
+				<summary style="display:flex; align-items:center; gap:.5em;">
+					<input type="checkbox" class="ai-category-checkbox" data-category-id="<?= (int)$group['id'] ?>" <?= $feedCount > 0 && $selectedCount === $feedCount ? 'checked' : '' ?> <?= $feedCount === 0 ? 'disabled' : '' ?> />
+					<strong><?= $escape($group['name']) ?></strong>
+					<span class="help" style="margin-left:auto;"><?= $selectedCount ?>/<?= $feedCount ?> selected</span>
+				</summary>
+				<div style="padding: .5em 0 .2em 1.8em;">
+					<?php foreach ($group['feeds'] as $feedItem): ?>
+						<label style="display:block; margin:.3em 0;">
+							<input type="checkbox" class="ai-feed-checkbox" data-feed-id="<?= (int)$feedItem['id'] ?>" data-category-id="<?= (int)$group['id'] ?>" <?= $this->isFeedSelectedForDisplay($feedItem['id'], $group['id']) ? 'checked' : '' ?> />
+							<?= $escape($feedItem['name']) ?>
+						</label>
+					<?php endforeach; ?>
+				</div>
+			</details>
+		<?php endforeach; ?>
 	</div>
 
 	<legend>Classification</legend>
@@ -56,28 +137,28 @@ $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTE
 		<label class="group-name" for="threshold">Minimum relevance score</label>
 		<div class="group-controls">
 			<input type="number" name="threshold" id="threshold" min="0" max="10" value="<?= $this->getUserConfigurationInt('threshold') ?? 8 ?>" />
-			<p class="help">The first release records scores and applies an AI: Notify tag at or above this threshold. ntfy delivery will be added in a later release.</p>
+			<p class="help">Articles at or above this score receive the AI: Notify tag. Notification delivery will be added in a later milestone.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="max_content_length">Maximum feed-content characters</label>
 		<div class="group-controls">
 			<input type="number" name="max_content_length" id="max_content_length" min="500" max="30000" value="<?= $this->getUserConfigurationInt('max_content_length') ?? 6000 ?>" />
-			<p class="help">Uses only the article content FreshRSS already receives. No full-article scraping is performed.</p>
+			<p class="help">Uses only article content already retrieved by FreshRSS; no full-article scraping.</p>
 		</div>
 	</div>
 	<div class="form-group">
-		<label class="group-name" for="batch_size">Articles to classify per actualizer run</label>
+		<label class="group-name" for="batch_size">Articles per queue claim batch</label>
 		<div class="group-controls">
 			<input type="number" name="batch_size" id="batch_size" min="1" max="20" value="<?= $this->getUserConfigurationInt('batch_size') ?? 5 ?>" />
-			<p class="help">Your FreshRSS cron runs every five minutes. Jobs are processed in small batches on the next user-maintenance pass.</p>
+			<p class="help">This is the size of each database claim, not a per-run limit. The worker keeps claiming batches and processing them until no immediately eligible jobs remain. Newly imported articles are processed by FreshRSS's post-refresh hook in the same actualizer run.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="enable_tags">Apply AI-generated FreshRSS tags</label>
 		<div class="group-controls">
 			<input type="checkbox" name="enable_tags" id="enable_tags" value="1" <?= ($this->getUserConfigurationBool('enable_tags') ?? true) ? 'checked' : '' ?> />
-			<p class="help">Adds subject tags in the reserved “AI: ” namespace and “AI: Notify” for articles above the threshold. Existing non-AI tags are preserved.</p>
+			<p class="help">Adds subject tags in the reserved “AI: ” namespace and “AI: Notify” above the threshold. Existing non-AI tags are preserved.</p>
 		</div>
 	</div>
 
@@ -88,6 +169,45 @@ $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTE
 	</div>
 </form>
 
-<div class="form-group">
-	<p class="help"><strong>Version 0.1.0:</strong> AI classification, score/explanation storage, and optional FreshRSS tags. ntfy notifications and Like/Dislike learning are planned for subsequent releases.</p>
-</div>
+<section id="ai-classification-history">
+	<legend>Recent classifications and feedback</legend>
+	<p class="help">This lets you give feedback on articles that were not selected for notification as well as those that were. Feedback is saved for future preference learning.</p>
+	<?php if ($recentResults === []): ?>
+		<p class="help">No classified articles yet.</p>
+	<?php else: ?>
+		<?php foreach ($recentResults as $item): ?>
+			<?php
+			$isSkipped = $item['decision'] === 'skip';
+			$feedback = is_string($item['feedback'] ?? null) ? $item['feedback'] : '';
+			$title = trim((string)($item['entry_title'] ?? '')) ?: (string)$item['guid'];
+			$link = (string)($item['entry_link'] ?? '');
+			$linkScheme = strtolower((string)parse_url($link, PHP_URL_SCHEME));
+			$safeLink = in_array($linkScheme, ['http', 'https'], true) ? $link : '';
+			?>
+			<div style="margin:.8em 0; padding:.7em; border:1px solid var(--border-color, #888); border-radius:5px;">
+				<div style="display:flex; flex-wrap:wrap; gap:.5em; align-items:center;">
+					<strong><?php if ($safeLink !== ''): ?><a href="<?= $escape($safeLink) ?>" target="_blank" rel="noopener noreferrer"><?= $escape($title) ?></a><?php else: ?><?= $escape($title) ?><?php endif; ?></strong>
+					<span class="help">Score: <?= (int)$item['score'] ?>/10 · <?= $isSkipped ? 'Not selected' : 'Selected' ?></span>
+				</div>
+				<p class="help"><?= $escape((string)($item['feed_name'] ?? '')) ?> · <?= $escape((string)$item['model']) ?> (<?= $escape((string)$item['provider']) ?>)</p>
+				<p><?= $escape((string)$item['reason']) ?></p>
+				<?php if ($feedback !== ''): ?>
+					<p><strong>Your feedback:</strong> <?= $escape(str_replace('_', ' ', $feedback)) ?></p>
+				<?php endif; ?>
+				<form action="<?= $configureUrl ?>" method="post" style="display:flex; flex-wrap:wrap; gap:.5em;">
+					<input type="hidden" name="_csrf" value="<?= FreshRSS_Auth::csrfToken() ?>" />
+					<input type="hidden" name="feedback_feed_id" value="<?= (int)$item['feed_id'] ?>" />
+					<input type="hidden" name="feedback_guid" value="<?= $escape((string)$item['guid']) ?>" />
+					<input type="hidden" name="feedback_entry_id" value="<?= $escape((string)($item['entry_id'] ?? '')) ?>" />
+					<?php if ($isSkipped): ?>
+						<button type="submit" class="btn" name="feedback_value" value="glad_skipped">Glad it skipped</button>
+						<button type="submit" class="btn" name="feedback_value" value="wish_notified">Wish it notified me</button>
+					<?php else: ?>
+						<button type="submit" class="btn" name="feedback_value" value="good_notification">Good notification</button>
+						<button type="submit" class="btn" name="feedback_value" value="bad_notification">Shouldn't have notified</button>
+					<?php endif; ?>
+				</form>
+			</div>
+		<?php endforeach; ?>
+	<?php endif; ?>
+</section>

@@ -2,17 +2,18 @@
 
 declare(strict_types=1);
 
-/** OpenAI Chat Completions-compatible relevance classifier. */
+/** OpenAI Chat Completions-compatible relevance classifier with provider failover. */
 final class AINotificationsClassifier {
 	public function __construct(private readonly AINotificationsExtension $extension) {
 	}
 
-	/** @return array{score:int,topics:list<string>,reason:string,interest_matches:list<string>}|null */
+	/**
+	 * @return array{score:int,topics:list<string>,reason:string,interest_matches:list<string>,provider:string,model:string}|null
+	 */
 	public function classify(FreshRSS_Entry $entry): ?array {
-		$apiBase = rtrim(trim($this->extension->getUserConfigurationString('api_url') ?? ''), '/');
-		$model = trim($this->extension->getUserConfigurationString('model') ?? '') ?: 'gpt-4o-mini';
-		$apiKey = trim($this->extension->getUserConfigurationString('api_key') ?? '');
-		if ($apiBase === '') {
+		$primary = $this->providerConfig('primary');
+		$fallback = $this->providerConfig('fallback');
+		if ($primary['url'] === '' || $primary['model'] === '') {
 			return null;
 		}
 
@@ -60,8 +61,71 @@ PROMPT;
 			"URL: " . $entry->link() . "\n" .
 			"Feed content:\n" . ($content !== '' ? $content : '[The feed did not supply article content.]');
 
+		$cooldownUntil = $this->extension->getUserConfigurationInt('primary_cooldown_until') ?? 0;
+		$primaryCoolingDown = $cooldownUntil > time() && $fallback['enabled'] && $fallback['url'] !== '';
+
+		if (!$primaryCoolingDown) {
+			$primaryResult = $this->requestProvider($primary, $systemPrompt, $userPrompt);
+			if ($primaryResult['classification'] !== null) {
+				$this->extension->setUserConfigurationValue('primary_cooldown_until', 0);
+				return $primaryResult['classification'] + ['provider' => 'primary', 'model' => $primary['model']];
+			}
+
+			if ($fallback['enabled'] && $fallback['url'] !== '') {
+				$cooldown = $primaryResult['status'] === 429 ? 3600 : 900;
+				if (in_array($primaryResult['status'], [401, 403], true)) {
+					$cooldown = 3600;
+				}
+				$this->extension->setUserConfigurationValue('primary_cooldown_until', time() + $cooldown);
+				Minz_Log::warning('AI Notifications primary provider failed; falling back to ' . $fallback['model'] . '.');
+			}
+		}
+
+		if (!$fallback['enabled'] || $fallback['url'] === '') {
+			return null;
+		}
+
+		$fallbackResult = $this->requestProvider($fallback, $systemPrompt, $userPrompt);
+		if ($fallbackResult['classification'] === null) {
+			return null;
+		}
+
+		return $fallbackResult['classification'] + ['provider' => 'fallback', 'model' => $fallback['model']];
+	}
+
+	/** @return array{enabled:bool,url:string,key:string,model:string,timeout:int} */
+	private function providerConfig(string $which): array {
+		if ($which === 'primary') {
+			return [
+				'enabled' => true,
+				'url' => $this->normalizeBaseUrl($this->extension->getUserConfigurationString('api_url') ?? ''),
+				'key' => trim($this->extension->getUserConfigurationString('api_key') ?? ''),
+				'model' => trim($this->extension->getUserConfigurationString('model') ?? '') ?: 'gpt-4o-mini',
+				'timeout' => max(5, min(180, $this->extension->getUserConfigurationInt('timeout') ?? 45)),
+			];
+		}
+
+		return [
+			'enabled' => $this->extension->getUserConfigurationBool('fallback_enabled') ?? false,
+			'url' => $this->normalizeBaseUrl($this->extension->getUserConfigurationString('fallback_api_url') ?? ''),
+			'key' => trim($this->extension->getUserConfigurationString('fallback_api_key') ?? ''),
+			'model' => trim($this->extension->getUserConfigurationString('fallback_model') ?? ''),
+			'timeout' => max(5, min(180, $this->extension->getUserConfigurationInt('fallback_timeout') ?? 45)),
+		];
+	}
+
+	private function normalizeBaseUrl(string $url): string {
+		$url = rtrim(trim($url), '/');
+		return preg_replace('#/chat/completions$#i', '', $url) ?? $url;
+	}
+
+	/**
+	 * @param array{enabled:bool,url:string,key:string,model:string,timeout:int} $provider
+	 * @return array{classification:array{score:int,topics:list<string>,reason:string,interest_matches:list<string>}|null,status:int}
+	 */
+	private function requestProvider(array $provider, string $systemPrompt, string $userPrompt): array {
 		$request = json_encode([
-			'model' => $model,
+			'model' => $provider['model'],
 			'messages' => [
 				['role' => 'system', 'content' => $systemPrompt],
 				['role' => 'user', 'content' => $userPrompt],
@@ -70,47 +134,42 @@ PROMPT;
 		], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
 		if (!is_string($request)) {
 			Minz_Log::warning('AI Notifications could not encode the classification request.');
-			return null;
+			return ['classification' => null, 'status' => 0];
 		}
 
 		$headers = ['Content-Type: application/json', 'Accept: application/json'];
-		if ($apiKey !== '') {
-			$headers[] = 'Authorization: Bearer ' . $apiKey;
+		if ($provider['key'] !== '') {
+			$headers[] = 'Authorization: Bearer ' . $provider['key'];
 		}
-		$timeout = $this->extension->getUserConfigurationInt('timeout') ?? 45;
-		$url = $apiBase . '/chat/completions';
-		$response = FreshRSS_http_Util::httpGet($url, null, 'json', [], [
+		$response = FreshRSS_http_Util::httpGet($provider['url'] . '/chat/completions', null, 'json', [], [
 			CURLOPT_POST => true,
 			CURLOPT_POSTFIELDS => $request,
 			CURLOPT_HTTPHEADER => $headers,
-			CURLOPT_CONNECTTIMEOUT => 8,
-			CURLOPT_TIMEOUT => $timeout,
+			CURLOPT_CONNECTTIMEOUT => min(8, $provider['timeout']),
+			CURLOPT_TIMEOUT => $provider['timeout'],
 		]);
 
+		$status = is_numeric($response['status'] ?? null) ? (int)$response['status'] : 0;
 		if (($response['fail'] ?? true) || !is_string($response['body'] ?? null) || $response['body'] === '') {
-			$status = is_numeric($response['status'] ?? null) ? (int)$response['status'] : 0;
 			$error = trim((string)($response['error'] ?? ''));
-			Minz_Log::warning('AI Notifications API request failed (HTTP ' . $status . ')' . ($error !== '' ? ': ' . $error : ''));
-			return null;
+			Minz_Log::warning('AI Notifications provider request failed (HTTP ' . $status . ')' . ($error !== '' ? ': ' . $error : ''));
+			return ['classification' => null, 'status' => $status];
 		}
 
 		$envelope = json_decode($response['body'], true);
 		$text = is_array($envelope) ? ($envelope['choices'][0]['message']['content'] ?? null) : null;
 		if (!is_string($text)) {
-			Minz_Log::warning('AI Notifications API response did not contain choices[0].message.content.');
-			return null;
+			Minz_Log::warning('AI Notifications provider response did not contain choices[0].message.content.');
+			return ['classification' => null, 'status' => $status];
 		}
 
 		$decoded = json_decode(trim($text), true);
-		if (!is_array($decoded)) {
-			// Some models wrap JSON in prose despite the instruction; make one bounded extraction attempt.
-			if (preg_match('/\{.*\}/s', $text, $matches) === 1) {
-				$decoded = json_decode($matches[0], true);
-			}
+		if (!is_array($decoded) && preg_match('/\{.*\}/s', $text, $matches) === 1) {
+			$decoded = json_decode($matches[0], true);
 		}
 		if (!is_array($decoded) || !isset($decoded['score']) || !is_numeric($decoded['score'])) {
 			Minz_Log::warning('AI Notifications model returned invalid classification JSON.');
-			return null;
+			return ['classification' => null, 'status' => $status];
 		}
 
 		$score = max(0, min(10, (int)round((float)$decoded['score'])));
@@ -123,10 +182,13 @@ PROMPT;
 		}
 
 		return [
-			'score' => $score,
-			'topics' => $topics,
-			'reason' => $reason,
-			'interest_matches' => $matches,
+			'classification' => [
+				'score' => $score,
+				'topics' => $topics,
+				'reason' => $reason,
+				'interest_matches' => $matches,
+			],
+			'status' => $status,
 		];
 	}
 
