@@ -227,6 +227,48 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 	<div class="form-group">
+		<label class="group-name" for="ntfy_click_enabled">Notification tap</label>
+		<div class="group-controls">
+			<input type="checkbox" name="ntfy_click_enabled" id="ntfy_click_enabled" value="1" <?= ($this->getUserConfigurationBool('ntfy_click_enabled') ?? true) ? 'checked' : '' ?> />
+			<select name="ntfy_click_target" id="ntfy_click_target">
+				<?php $clickTarget = $this->getUserConfigurationString('ntfy_click_target') ?? 'original'; ?>
+				<option value="original" <?= $clickTarget === 'original' ? 'selected' : '' ?>>Open original article</option>
+				<option value="freshrss" <?= $clickTarget === 'freshrss' ? 'selected' : '' ?>>Open in FreshRSS</option>
+			</select>
+			<p class="help">Choose what opens when you tap the notification itself.</p>
+		</div>
+	</div>
+
+	<div class="form-group">
+		<label class="group-name" for="ntfy_left_button_enabled">Left button</label>
+		<div class="group-controls">
+			<input type="checkbox" name="ntfy_left_button_enabled" id="ntfy_left_button_enabled" value="1" <?= ($this->getUserConfigurationBool('ntfy_left_button_enabled') ?? false) ? 'checked' : '' ?> />
+			<select name="ntfy_left_button_action" id="ntfy_left_button_action">
+				<?php $leftAction = $this->getUserConfigurationString('ntfy_left_button_action') ?? 'good'; ?>
+				<option value="good" <?= $leftAction === 'good' ? 'selected' : '' ?>>More like this</option>
+				<option value="bad" <?= $leftAction === 'bad' ? 'selected' : '' ?>>Less like this</option>
+				<option value="freshrss" <?= $leftAction === 'freshrss' ? 'selected' : '' ?>>Open in FreshRSS</option>
+				<option value="original" <?= $leftAction === 'original' ? 'selected' : '' ?>>Open original article</option>
+			</select>
+			<p class="help">Adds the selected action as a button at the bottom of the notification.</p>
+		</div>
+	</div>
+
+	<div class="form-group">
+		<label class="group-name" for="ntfy_right_button_enabled">Right button</label>
+		<div class="group-controls">
+			<input type="checkbox" name="ntfy_right_button_enabled" id="ntfy_right_button_enabled" value="1" <?= ($this->getUserConfigurationBool('ntfy_right_button_enabled') ?? false) ? 'checked' : '' ?> />
+			<select name="ntfy_right_button_action" id="ntfy_right_button_action">
+				<?php $rightAction = $this->getUserConfigurationString('ntfy_right_button_action') ?? 'bad'; ?>
+				<option value="good" <?= $rightAction === 'good' ? 'selected' : '' ?>>More like this</option>
+				<option value="bad" <?= $rightAction === 'bad' ? 'selected' : '' ?>>Less like this</option>
+				<option value="freshrss" <?= $rightAction === 'freshrss' ? 'selected' : '' ?>>Open in FreshRSS</option>
+				<option value="original" <?= $rightAction === 'original' ? 'selected' : '' ?>>Open original article</option>
+			</select>
+			<p class="help">Adds the selected action as a button at the bottom of the notification.</p>
+		</div>
+	</div>
+	<div class="form-group">
 		<label class="group-name" for="max_content_length">Maximum feed-content characters</label>
 		<div class="group-controls">
 			<input type="number" name="max_content_length" id="max_content_length" min="500" max="30000" value="<?= $this->getUserConfigurationInt('max_content_length') ?? 6000 ?>" />

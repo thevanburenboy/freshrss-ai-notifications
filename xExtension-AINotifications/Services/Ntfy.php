@@ -49,31 +49,55 @@ final class AINotificationsNtfy {
 		$notificationTitle = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $notificationTitle) ?? '';
 		$notificationTitle = trim($notificationTitle);
 
-        $headers = [
-            'Content-Type: text/plain; charset=utf-8',
-            'Accept: application/json',
-            'Title: ' . mb_substr($notificationTitle, 0, 250),
-        ];
-        if ($this->extension->getUserConfigurationBool('ntfy_include_icon') ?? true) {
-            $feed = $entry->feed();
-            $iconUrl = $feed?->favicon(absolute: true) ?? '';
-            if ($iconUrl !== '' && filter_var($iconUrl, FILTER_VALIDATE_URL) !== false) {
-                $headers[] = 'Icon: ' . $iconUrl;
-            }
-        }
+		$clickUrl = '';
+		if ($this->extension->getUserConfigurationBool('ntfy_click_enabled') ?? true) {
+			$clickTarget = $this->extension->getUserConfigurationString('ntfy_click_target') ?? 'original';
+			$clickUrl = $this->articleUrl($entry, $clickTarget);
+		}
+
+		$actions = $this->configuredActions($entry);
+
+		$publishPayload = [
+			'topic' => $topic,
+			'message' => $message,
+			'title' => mb_substr($notificationTitle, 0, 250),
+		];
+
+		if ($clickUrl !== '') {
+			$publishPayload['click'] = $clickUrl;
+		}
+		if ($actions !== []) {
+			$publishPayload['actions'] = $actions;
+		}
+
+		if ($this->extension->getUserConfigurationBool('ntfy_include_icon') ?? true) {
+			$feed = $entry->feed();
+			$iconUrl = $feed?->favicon(absolute: true) ?? '';
+			if ($iconUrl !== '' && filter_var($iconUrl, FILTER_VALIDATE_URL) !== false) {
+				$publishPayload['icon'] = $iconUrl;
+			}
+		}
+
+		$headers = [
+			'Content-Type: application/json',
+			'Accept: application/json',
+		];
 		$token = trim($this->extension->getUserConfigurationString('ntfy_token') ?? '');
 		if ($token !== '') {
 			$headers[] = 'Authorization: Bearer ' . $token;
 		}
 
 		$response = FreshRSS_http_Util::httpGet(
-			$serverUrl . '/' . rawurlencode($topic),
+			$serverUrl,
 			null,
 			'json',
 			[],
 			[
 				CURLOPT_POST => true,
-				CURLOPT_POSTFIELDS => $message,
+				CURLOPT_POSTFIELDS => json_encode(
+					$publishPayload,
+					JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+				),
 				CURLOPT_HTTPHEADER => $headers,
 				CURLOPT_CONNECTTIMEOUT => 5,
 				CURLOPT_TIMEOUT => 10,
@@ -84,6 +108,127 @@ final class AINotificationsNtfy {
 		if (($response['fail'] ?? true) || $status < 200 || $status >= 300) {
 			Minz_Log::warning('AI Notifications ntfy request failed (HTTP ' . $status . ').');
 		}
+	}
+
+	/** @return list<array{action:string,label:string,url:string,clear:bool}> */
+	private function configuredActions(FreshRSS_Entry $entry): array {
+		$slots = [
+			[
+				$this->extension->getUserConfigurationBool('ntfy_left_button_enabled') ?? false,
+				$this->extension->getUserConfigurationString('ntfy_left_button_action') ?? 'good',
+			],
+			[
+				$this->extension->getUserConfigurationBool('ntfy_right_button_enabled') ?? false,
+				$this->extension->getUserConfigurationString('ntfy_right_button_action') ?? 'bad',
+			],
+		];
+
+		$actions = [];
+		foreach ($slots as [$enabled, $choice]) {
+			if (!$enabled) {
+				continue;
+			}
+
+			$label = '';
+			$url = '';
+
+			switch ($choice) {
+				case 'good':
+					$label = 'More like this';
+					$url = $this->feedbackUrl($entry, 'good');
+					break;
+				case 'bad':
+					$label = 'Less like this';
+					$url = $this->feedbackUrl($entry, 'bad');
+					break;
+				case 'freshrss':
+					$label = 'Open in FreshRSS';
+					$url = $this->articleUrl($entry, 'freshrss');
+					break;
+				case 'original':
+					$label = 'Open original article';
+					$url = $this->articleUrl($entry, 'original');
+					break;
+			}
+
+			if ($url !== '') {
+				$actions[] = [
+					'action' => 'view',
+					'label' => $label,
+					'url' => $url,
+					'clear' => true,
+				];
+			}
+		}
+
+		return $actions;
+	}
+
+	private function articleUrl(FreshRSS_Entry $entry, string $target): string {
+		if ($target === 'freshrss') {
+			$entryId = $entry->id();
+			if (!ctype_digit($entryId) || $entryId === '0') {
+				return '';
+			}
+
+			return Minz_Url::display(
+				[
+					'c' => 'index',
+					'a' => 'normal',
+					'params' => [
+						'search' => 'e:' . $entryId,
+						'state' => FreshRSS_Entry::STATE_ALL,
+					],
+				],
+				'uri',
+				true
+			);
+		}
+
+		if ($target !== 'original') {
+			return '';
+		}
+
+		$url = html_entity_decode($entry->link(), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+		$scheme = strtolower((string)parse_url($url, PHP_URL_SCHEME));
+		return in_array($scheme, ['http', 'https'], true) ? $url : '';
+	}
+
+	private function feedbackUrl(FreshRSS_Entry $entry, string $feedback): string {
+		$username = Minz_User::name() ?? '';
+		$secret = $this->extension->getUserConfigurationString('ntfy_feedback_secret') ?? '';
+		if ($username === '' || $secret === '') {
+			return '';
+		}
+
+		$feedId = $entry->feedId();
+		$guid = $entry->guid();
+		$entryId = $entry->id();
+		$signature = AINotificationsExtension::feedbackSignature(
+			$username,
+			$feedId,
+			$guid,
+			$entryId,
+			$feedback,
+			$secret
+		);
+
+		return Minz_Url::display(
+			[
+				'c' => 'extension',
+				'a' => 'configure',
+				'params' => [
+					'e' => $this->extension->getName(),
+					'ntfy_feedback' => $feedback,
+					'ntfy_feedback_feed_id' => $feedId,
+					'ntfy_feedback_guid' => $guid,
+					'ntfy_feedback_entry_id' => $entryId,
+					'ntfy_feedback_signature' => $signature,
+				],
+			],
+			'uri',
+			true
+		);
 	}
 
 	private function renderTemplate(string $template, FreshRSS_Entry $entry): string {
