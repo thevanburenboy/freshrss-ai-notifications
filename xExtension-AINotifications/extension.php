@@ -20,6 +20,28 @@ final class AINotificationsExtension extends Minz_Extension {
 	private const DEFAULT_NTFY_TITLE_TEMPLATE = '{source} - {title}';
 	private const DEFAULT_NTFY_TEMPLATE = "{content}";
 
+	public static function feedbackSignature(
+		string $username,
+		int $feedId,
+		string $guid,
+		?string $entryId,
+		string $feedback,
+		string $secret
+	): string {
+		$payload = json_encode(
+			[
+				'user' => $username,
+				'feed_id' => $feedId,
+				'guid' => $guid,
+				'entry_id' => $entryId ?? '',
+				'feedback' => $feedback,
+			],
+			JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+		);
+
+		return hash_hmac('sha256', $payload, $secret);
+	}
+
 	#[\Override]
 	public function init(): void {
 		parent::init();
@@ -48,7 +70,54 @@ final class AINotificationsExtension extends Minz_Extension {
 
 	#[\Override]
 	public function handleConfigureAction(): void {
-		// Feedback forms are separate from the settings form and must not rewrite settings.
+		$ntfyFeedback = trim(Minz_Request::paramString('ntfy_feedback', plaintext: true));
+		if ($ntfyFeedback !== '') {
+			try {
+				$username = Minz_User::name() ?? '';
+				$feedId = Minz_Request::paramInt('ntfy_feedback_feed_id');
+				$guid = Minz_Request::paramString('ntfy_feedback_guid', plaintext: true);
+				$entryId = Minz_Request::paramString('ntfy_feedback_entry_id', plaintext: true);
+				$signature = Minz_Request::paramString('ntfy_feedback_signature', plaintext: true);
+				$secret = $this->getUserConfigurationString('ntfy_feedback_secret') ?? '';
+
+				if (
+					$username === '' ||
+					$feedId <= 0 ||
+					$guid === '' ||
+					$secret === '' ||
+					!in_array($ntfyFeedback, ['good', 'bad'], true)
+				) {
+					throw new InvalidArgumentException('Invalid ntfy feedback request.');
+				}
+
+				$expectedSignature = self::feedbackSignature(
+					$username,
+					$feedId,
+					$guid,
+					$entryId !== '' ? $entryId : null,
+					$ntfyFeedback,
+					$secret
+				);
+
+				if (!hash_equals($expectedSignature, $signature)) {
+					throw new InvalidArgumentException('Invalid ntfy feedback signature.');
+				}
+
+				(new AINotificationsDatabase())->saveFeedback(
+					$feedId,
+					$guid,
+					$entryId !== '' ? $entryId : null,
+					$ntfyFeedback
+				);
+
+				Minz_Request::good('Article feedback saved.', $this->configureRedirect());
+			} catch (Throwable $e) {
+				Minz_Log::warning('AI Notifications could not save ntfy feedback: ' . $e->getMessage());
+				Minz_Request::bad('Could not save article feedback.', $this->configureRedirect());
+			}
+
+			return;
+		}
 		$feedbackValue = trim(Minz_Request::paramString('feedback_value', plaintext: true));
 		if ($feedbackValue !== '') {
 			try {
@@ -104,6 +173,23 @@ final class AINotificationsExtension extends Minz_Extension {
 			$ntfyTitleTemplate = $ntfyTitleTemplate !== '' ? $ntfyTitleTemplate : self::DEFAULT_NTFY_TITLE_TEMPLATE;
 			$ntfyTemplate = trim(Minz_Request::paramString('ntfy_template', plaintext: true));
 			$ntfyTemplate = $ntfyTemplate !== '' ? $ntfyTemplate : self::DEFAULT_NTFY_TEMPLATE;
+			$ntfyClickEnabled = Minz_Request::paramBoolean('ntfy_click_enabled');
+			$ntfyClickTargetInput = Minz_Request::paramString('ntfy_click_target', plaintext: true);
+			$ntfyClickTarget = in_array($ntfyClickTargetInput, ['original', 'freshrss'], true)
+				? $ntfyClickTargetInput
+				: 'original';
+
+			$ntfyLeftButtonEnabled = Minz_Request::paramBoolean('ntfy_left_button_enabled');
+			$ntfyLeftButtonActionInput = Minz_Request::paramString('ntfy_left_button_action', plaintext: true);
+			$ntfyLeftButtonAction = in_array($ntfyLeftButtonActionInput, ['good', 'bad', 'freshrss', 'original'], true)
+				? $ntfyLeftButtonActionInput
+				: 'good';
+
+			$ntfyRightButtonEnabled = Minz_Request::paramBoolean('ntfy_right_button_enabled');
+			$ntfyRightButtonActionInput = Minz_Request::paramString('ntfy_right_button_action', plaintext: true);
+			$ntfyRightButtonAction = in_array($ntfyRightButtonActionInput, ['good', 'bad', 'freshrss', 'original'], true)
+				? $ntfyRightButtonActionInput
+				: 'bad';
 
 			if (!$this->validApiUrl($apiUrl) || ($fallbackUrl !== '' && !$this->validApiUrl($fallbackUrl))) {
 				Minz_Request::bad('API base URLs must be valid HTTP or HTTPS URLs.', $this->configureRedirect());
@@ -154,6 +240,12 @@ final class AINotificationsExtension extends Minz_Extension {
 			$this->setUserConfigurationValue('ntfy_include_icon', $ntfyIncludeIcon);
 			$this->setUserConfigurationValue('ntfy_title_template', $ntfyTitleTemplate);
 			$this->setUserConfigurationValue('ntfy_template', $ntfyTemplate);
+			$this->setUserConfigurationValue('ntfy_click_enabled', $ntfyClickEnabled);
+			$this->setUserConfigurationValue('ntfy_click_target', $ntfyClickTarget);
+			$this->setUserConfigurationValue('ntfy_left_button_enabled', $ntfyLeftButtonEnabled);
+			$this->setUserConfigurationValue('ntfy_left_button_action', $ntfyLeftButtonAction);
+			$this->setUserConfigurationValue('ntfy_right_button_enabled', $ntfyRightButtonEnabled);
+			$this->setUserConfigurationValue('ntfy_right_button_action', $ntfyRightButtonAction);
 
 			$selectionJson = Minz_Request::paramString('feed_selection_json', plaintext: true);
 			$selection = json_decode($selectionJson, true);
@@ -325,6 +417,13 @@ final class AINotificationsExtension extends Minz_Extension {
 			'ntfy_topic' => '', 'ntfy_token' => '', 'ntfy_template' => self::DEFAULT_NTFY_TEMPLATE,
 			'ntfy_include_icon' => true,
 			'ntfy_title_template' => self::DEFAULT_NTFY_TITLE_TEMPLATE,
+			'ntfy_click_enabled' => true,
+			'ntfy_click_target' => 'original',
+			'ntfy_left_button_enabled' => false,
+			'ntfy_left_button_action' => 'good',
+			'ntfy_right_button_enabled' => false,
+			'ntfy_right_button_action' => 'bad',
+			'ntfy_feedback_secret' => bin2hex(random_bytes(32)),
 		];
 		foreach ($defaults as $key => $value) {
 			if ($this->getUserConfigurationValue($key) === null) {
