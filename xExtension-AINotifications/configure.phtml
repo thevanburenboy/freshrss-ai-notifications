@@ -184,6 +184,13 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 	<div class="form-group">
+		<label class="group-name" for="max_article_age_hours">Maximum article age (hours)</label>
+		<div class="group-controls">
+			<input type="number" name="max_article_age_hours" id="max_article_age_hours" min="1" max="8760" value="<?= $this->getUserConfigurationInt('max_article_age_hours') ?? 24 ?>" />
+			<p class="help">Only classify articles published within this many hours. Older articles imported when a feed is added or refreshed are skipped.</p>
+		</div>
+	</div>
+	<div class="form-group">
 		<label class="group-name" for="batch_size">Articles per queue claim batch</label>
 		<div class="group-controls">
 			<input type="number" name="batch_size" id="batch_size" min="1" max="20" value="<?= $this->getUserConfigurationInt('batch_size') ?? 5 ?>" />

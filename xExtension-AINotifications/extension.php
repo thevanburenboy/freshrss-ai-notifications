@@ -10,6 +10,7 @@ final class AINotificationsExtension extends Minz_Extension {
 	private const DEFAULT_MODEL = 'gpt-4o-mini';
 	private const DEFAULT_TIMEOUT = 45;
 	private const DEFAULT_MAX_CONTENT_LENGTH = 6000;
+	private const DEFAULT_MAX_ARTICLE_AGE_HOURS = 24;
 	private const DEFAULT_BATCH_SIZE = 5;
 	private const TAG_PREFIX = 'AI: ';
 	private bool $processingQueue = false;
@@ -85,6 +86,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$systemPrompt = trim(Minz_Request::paramString('system_prompt', plaintext: true));
 			$threshold = max(0, min(10, Minz_Request::paramInt('threshold')));
 			$maxContentLength = max(500, min(30000, Minz_Request::paramInt('max_content_length')));
+			$maxArticleAgeHours = max(1, min(8760, Minz_Request::paramInt('max_article_age_hours')));
 			$batchSize = max(1, min(20, Minz_Request::paramInt('batch_size')));
 			$timeout = max(5, min(180, Minz_Request::paramInt('timeout')));
 			$fallbackTimeout = max(5, min(180, Minz_Request::paramInt('fallback_timeout')));
@@ -112,6 +114,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$this->setUserConfigurationValue('avoid', $avoid);
 			$this->setUserConfigurationValue('threshold', $threshold);
 			$this->setUserConfigurationValue('max_content_length', $maxContentLength);
+			$this->setUserConfigurationValue('max_article_age_hours', $maxArticleAgeHours);
 			$this->setUserConfigurationValue('batch_size', $batchSize);
 			$this->setUserConfigurationValue('enable_tags', Minz_Request::paramBoolean('enable_tags'));
 			$this->setUserConfigurationValue('feed_selection_mode', Minz_Request::paramString('feed_selection_mode', plaintext: true) === 'include' ? 'include' : 'exclude');
@@ -264,6 +267,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			'primary_cooldown_until' => 0,
 			'interests' => '', 'avoid' => '', 'system_prompt' => '', 'threshold' => 8,
 			'max_content_length' => self::DEFAULT_MAX_CONTENT_LENGTH,
+			'max_article_age_hours' => self::DEFAULT_MAX_ARTICLE_AGE_HOURS,
 			'batch_size' => self::DEFAULT_BATCH_SIZE, 'timeout' => self::DEFAULT_TIMEOUT,
 			'enable_tags' => true, 'feed_selection_mode' => 'exclude',
 			'feed_selection' => '{"categories":{},"feeds":{}}',
@@ -341,9 +345,22 @@ final class AINotificationsExtension extends Minz_Extension {
 		return $mode === 'include' ? $selected : !$selected;
 	}
 
+	private function isArticleRecentEnough(FreshRSS_Entry $entry): bool {
+		$maxAgeHours = max(
+			1,
+			min(
+				8760,
+				$this->getUserConfigurationInt('max_article_age_hours') ?? self::DEFAULT_MAX_ARTICLE_AGE_HOURS
+			)
+		);
+
+		$cutoff = time() - ($maxAgeHours * 3600);
+		return $entry->date(true) > $cutoff;
+	}
+
 	/** Queue only identifiers; AI calls are made after FreshRSS commits imported entries. */
 	public function queueArticle(FreshRSS_Entry $entry): FreshRSS_Entry {
-		if (!$this->schemaReady || !$this->isReadyForClassification()) {
+		if (!$this->schemaReady || !$this->isReadyForClassification() || !$this->isArticleRecentEnough($entry)) {
 			return $entry;
 		}
 		$feedId = $entry->feedId();
@@ -401,7 +418,10 @@ final class AINotificationsExtension extends Minz_Extension {
 							$db->skip((int)$job['id'], 'Feed is excluded by the current AI Notifications feed-selection rules.');
 							continue;
 						}
-						$entry->_feed($feed);
+						if (!$this->isArticleRecentEnough($entry)) {
+							$db->skip((int)$job['id'], 'Article is older than the configured age limit.');
+							continue;
+						}
 
 						$result = $classifier->classify($entry);
 						if ($result === null) {
