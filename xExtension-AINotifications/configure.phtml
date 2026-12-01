@@ -179,7 +179,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		<label class="group-name" for="threshold">Minimum relevance score</label>
 		<div class="group-controls">
 			<input type="number" name="threshold" id="threshold" min="0" max="10" value="<?= $this->getUserConfigurationInt('threshold') ?? 8 ?>" />
-			<p class="help">Articles at or above this score receive the AI: Notify tag and are sent to ntfy when notifications are enabled.</p>
+			<p class="help">Articles at or above this score receive the AI: Notify tag and are sent to each enabled notification service.</p>
 		</div>
 	</div>
 
@@ -277,6 +277,32 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 	<p class="help">More like this and Less like this require the system extension <code>xExtension-AINotificationsFeedbackAPI</code> and FreshRSS API access.</p>
+	</details>
+
+	<details class="box" style="margin: .6em 0; padding: .6em; border: 1px solid var(--border-color, #888); border-radius: 5px;">
+		<summary style="cursor:pointer;"><strong>Webhook</strong></summary>
+		<div class="form-group">
+			<label class="group-name" for="webhook_enabled">Send qualifying articles to a Webhook</label>
+			<div class="group-controls">
+				<input type="checkbox" name="webhook_enabled" id="webhook_enabled" value="1" <?= ($this->getUserConfigurationBool('webhook_enabled') ?? false) ? 'checked' : '' ?> />
+				<p class="help">Sends one JSON POST after an article reaches the relevance threshold. Webhook and ntfy can be enabled independently.</p>
+			</div>
+		</div>
+		<div class="form-group">
+			<label class="group-name" for="webhook_url">Webhook URL</label>
+			<div class="group-controls">
+				<input type="url" name="webhook_url" id="webhook_url" class="w100" placeholder="https://example.com/webhook" value="<?= $escape($this->getUserConfigurationString('webhook_url') ?? '') ?>" />
+				<p class="help">The request contains the GReader-style article fields, AI decision details, and signed feedback actions.</p>
+			</div>
+		</div>
+		<div class="form-group">
+			<label class="group-name" for="webhook_secret">Webhook shared secret</label>
+			<div class="group-controls">
+				<input type="password" name="webhook_secret" id="webhook_secret" class="w100" autocomplete="new-password" value="<?= $escape($this->getUserConfigurationString('webhook_secret') ?? '') ?>" />
+				<p class="help">Optional. Sent in the <code>X-FreshRSS-Pass</code> header. Use HTTPS when sending a secret over a network.</p>
+			</div>
+		</div>
+		<p class="help">Feedback actions require the system extension <code>xExtension-AINotificationsFeedbackAPI</code> and FreshRSS API access.</p>
 	</details>
 
 	<div class="form-group">

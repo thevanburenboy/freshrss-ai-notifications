@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/Services/Database.php';
 require_once __DIR__ . '/Services/Classifier.php';
 require_once __DIR__ . '/Services/Ntfy.php';
+require_once __DIR__ . '/Services/Webhook.php';
 
 /** FreshRSS AI Notifications: per-user classification, filtering and feedback. */
 final class AINotificationsExtension extends Minz_Extension {
@@ -197,6 +198,10 @@ final class AINotificationsExtension extends Minz_Extension {
 				? $ntfyRightButtonActionInput
 				: 'bad';
 
+			$webhookEnabled = Minz_Request::paramBoolean('webhook_enabled');
+			$webhookUrl = trim(Minz_Request::paramString('webhook_url', plaintext: true));
+			$webhookSecret = trim(Minz_Request::paramString('webhook_secret', plaintext: true));
+
 			if (!$this->validApiUrl($apiUrl) || ($fallbackUrl !== '' && !$this->validApiUrl($fallbackUrl))) {
 				Minz_Request::bad('API base URLs must be valid HTTP or HTTPS URLs.', $this->configureRedirect());
 				return;
@@ -216,6 +221,13 @@ final class AINotificationsExtension extends Minz_Extension {
 			if ($ntfyEnabled && !$this->validNtfyTopic($ntfyTopic)) {
 				Minz_Request::bad(
 					'Enter an ntfy topic using only letters, numbers, dots, underscores, or hyphens (up to 64 characters).',
+					$this->configureRedirect()
+				);
+				return;
+			}
+			if ($webhookEnabled && !$this->validWebhookUrl($webhookUrl)) {
+				Minz_Request::bad(
+					'Webhook URL must be a valid HTTP or HTTPS URL.',
 					$this->configureRedirect()
 				);
 				return;
@@ -252,6 +264,9 @@ final class AINotificationsExtension extends Minz_Extension {
 			$this->setUserConfigurationValue('ntfy_left_button_action', $ntfyLeftButtonAction);
 			$this->setUserConfigurationValue('ntfy_right_button_enabled', $ntfyRightButtonEnabled);
 			$this->setUserConfigurationValue('ntfy_right_button_action', $ntfyRightButtonAction);
+			$this->setUserConfigurationValue('webhook_enabled', $webhookEnabled);
+			$this->setUserConfigurationValue('webhook_url', $webhookUrl);
+			$this->setUserConfigurationValue('webhook_secret', $webhookSecret);
 
 			$selectionJson = Minz_Request::paramString('feed_selection_json', plaintext: true);
 			$selection = json_decode($selectionJson, true);
@@ -387,6 +402,15 @@ final class AINotificationsExtension extends Minz_Extension {
 			!isset($parts['query']) && !isset($parts['fragment']);
 	}
 
+	private function validWebhookUrl(string $url): bool {
+		$parts = parse_url($url);
+		return filter_var($url, FILTER_VALIDATE_URL) !== false &&
+			is_array($parts) &&
+			in_array(strtolower((string)($parts['scheme'] ?? '')), ['http', 'https'], true) &&
+			isset($parts['host']) &&
+			!isset($parts['user']) && !isset($parts['pass']) &&
+			!isset($parts['fragment']);
+	}
 	private function validNtfyTopic(string $topic): bool {
 		return strlen($topic) <= 64 && preg_match('/^[A-Za-z0-9._-]+$/D', $topic) === 1;
 	}
@@ -430,6 +454,9 @@ final class AINotificationsExtension extends Minz_Extension {
 			'ntfy_right_button_enabled' => false,
 			'ntfy_right_button_action' => 'bad',
 			'ntfy_feedback_secret' => bin2hex(random_bytes(32)),
+			'webhook_enabled' => false,
+			'webhook_url' => '',
+			'webhook_secret' => '',
 		];
 		foreach ($defaults as $key => $value) {
 			if ($this->getUserConfigurationValue($key) === null) {
@@ -600,6 +627,7 @@ final class AINotificationsExtension extends Minz_Extension {
 
 						if ($result['score'] >= $threshold) {
 							(new AINotificationsNtfy($this))->send($entry);
+							(new AINotificationsWebhook($this))->send($entry, $result, $threshold);
 						}
 					} catch (Throwable $e) {
 						$db->retry((int)$job['id'], (int)$job['attempts'], $e->getMessage());

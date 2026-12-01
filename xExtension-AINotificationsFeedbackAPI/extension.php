@@ -65,10 +65,13 @@ final class AINotificationsFeedbackAPIExtension extends Minz_Extension {
 			$entryId = null;
 		}
 
-		$notification = $this->parseNotification($request['notification'] ?? null);
-		if ($notification === null) {
-			$this->respond(400, ['ok' => false, 'error' => 'Invalid notification data.']);
-			return;
+		$notification = null;
+		if (array_key_exists('notification', $request)) {
+			$notification = $this->parseNotification($request['notification']);
+			if ($notification === null) {
+				$this->respond(400, ['ok' => false, 'error' => 'Invalid notification data.']);
+				return;
+			}
 		}
 
 		if (!FreshRSS_user_Controller::checkUsername($username)) {
@@ -120,7 +123,9 @@ final class AINotificationsFeedbackAPIExtension extends Minz_Extension {
 				$entryId,
 				$feedback
 			);
-			$this->removeNotificationActions($settings, $notification);
+			if ($notification !== null) {
+				$this->removeNotificationActions($settings, $notification);
+			}
 			$this->respond(200, ['ok' => true]);
 		} catch (Throwable) {
 			Minz_Log::warning('AI Notifications feedback API request failed.');
