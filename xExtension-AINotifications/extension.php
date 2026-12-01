@@ -26,16 +26,22 @@ final class AINotificationsExtension extends Minz_Extension {
 		string $guid,
 		?string $entryId,
 		string $feedback,
-		string $secret
+		string $secret,
+		?array $notification = null
 	): string {
+		$signaturePayload = [
+			'user' => $username,
+			'feed_id' => $feedId,
+			'guid' => $guid,
+			'entry_id' => $entryId ?? '',
+			'feedback' => $feedback,
+		];
+		if ($notification !== null) {
+			$signaturePayload['notification'] = $notification;
+		}
+
 		$payload = json_encode(
-			[
-				'user' => $username,
-				'feed_id' => $feedId,
-				'guid' => $guid,
-				'entry_id' => $entryId ?? '',
-				'feedback' => $feedback,
-			],
+			$signaturePayload,
 			JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
 		);
 
