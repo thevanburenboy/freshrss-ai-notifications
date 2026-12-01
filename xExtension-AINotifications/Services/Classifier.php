@@ -123,6 +123,26 @@ PROMPT;
 		return $fallbackResult['classification'] + ['provider' => 'fallback', 'model' => $fallback['model']];
 	}
 
+	/**
+	 * Test an individual provider without invoking fallback or saving a classification.
+	 *
+	 * @param array{enabled:bool,url:string,key:string,model:string,timeout:int} $provider
+	 * @return array{success:bool,status:int}
+	 */
+	public function testProvider(array $provider): array {
+		$result = $this->requestProvider(
+			$provider,
+			'You are testing an AI provider connection. Respond briefly and normally.',
+			'Reply with: AI Notifications connection successful.',
+			false
+		);
+
+		return [
+			'success' => $result['classification'] !== null,
+			'status' => $result['status'],
+		];
+	}
+
 	/** @return array{enabled:bool,url:string,key:string,model:string,timeout:int} */
 	private function providerConfig(string $which): array {
 		if ($which === 'primary') {
@@ -153,8 +173,12 @@ PROMPT;
 	 * @param array{enabled:bool,url:string,key:string,model:string,timeout:int} $provider
 	 * @return array{classification:array{score:int,topics:list<string>,reason:string,interest_matches:list<string>}|null,status:int}
 	 */
-	private function requestProvider(array $provider, string $systemPrompt, string $userPrompt): array {
-		$request = json_encode([
+	private function requestProvider(
+		array $provider,
+		string $systemPrompt,
+		string $userPrompt,
+		bool $requireClassification = true
+	): array {		$request = json_encode([
 			'model' => $provider['model'],
 			'messages' => [
 				['role' => 'system', 'content' => $systemPrompt],
@@ -195,8 +219,24 @@ PROMPT;
 			return ['classification' => null, 'status' => $status];
 		}
 
-		$decoded = json_decode(trim($text), true);
-		if (!is_array($decoded) && preg_match('/\{.*\}/s', $text, $matches) === 1) {
+		// Connection tests only need a valid, non-empty assistant response.
+		if (!$requireClassification) {
+			$message = trim($text);
+			if ($message === '') {
+				Minz_Log::warning('AI Notifications provider returned an empty test response.');
+				return ['classification' => null, 'status' => $status];
+			}
+
+			return [
+				'classification' => [
+					'score' => 0,
+					'topics' => [],
+					'reason' => mb_substr($message, 0, 500),
+					'interest_matches' => [],
+				],
+				'status' => $status,
+			];
+		}
 			$decoded = json_decode($matches[0], true);
 		}
 		if (!is_array($decoded) || !isset($decoded['score']) || !is_numeric($decoded['score'])) {
