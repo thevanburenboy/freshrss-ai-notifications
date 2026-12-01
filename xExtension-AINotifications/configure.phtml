@@ -385,6 +385,9 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 						<button type="submit" class="btn" name="feedback_value" value="good">Wish it notified me</button>
 						<button type="submit" class="btn" name="feedback_value" value="bad">Glad it skipped</button>
 					<?php endif; ?>
+						<?php if ($feedback !== ''): ?>
+							<button type="submit" class="btn" name="feedback_value" value="clear">Clear feedback</button>
+						<?php endif; ?>
 				</form>
 			</div>
 		<?php endforeach; ?>

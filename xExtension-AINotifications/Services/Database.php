@@ -254,4 +254,19 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 			':feedback' => $feedback,
 		]);
 	}
+
+	public function clearFeedback(int $feedId, string $guid): void {
+		if ($feedId <= 0 || $guid === '') {
+			throw new InvalidArgumentException('Invalid AI Notifications feedback target.');
+		}
+
+		$statement = $this->pdo->prepare(<<<'SQL'
+			DELETE FROM `_ai_notifications_feedback`
+			WHERE feed_id = :feed_id AND guid = :guid
+			SQL);
+		$statement->execute([
+			':feed_id' => $feedId,
+			':guid' => $guid,
+		]);
+	}
 }
