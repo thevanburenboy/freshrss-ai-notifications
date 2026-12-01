@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/Services/Database.php';
 require_once __DIR__ . '/Services/Classifier.php';
+require_once __DIR__ . '/Services/Ntfy.php';
 
 /** FreshRSS AI Notifications: per-user classification, filtering and feedback. */
 final class AINotificationsExtension extends Minz_Extension {
@@ -15,6 +16,8 @@ final class AINotificationsExtension extends Minz_Extension {
 	private const TAG_PREFIX = 'AI: ';
 	private bool $processingQueue = false;
 	private bool $schemaReady = false;
+	private const DEFAULT_NTFY_SERVER_URL = 'https://ntfy.sh';
+	private const DEFAULT_NTFY_TEMPLATE = "{source} - {title}\n\n{content}";
 
 	#[\Override]
 	public function init(): void {
@@ -90,6 +93,13 @@ final class AINotificationsExtension extends Minz_Extension {
 			$batchSize = max(1, min(20, Minz_Request::paramInt('batch_size')));
 			$timeout = max(5, min(180, Minz_Request::paramInt('timeout')));
 			$fallbackTimeout = max(5, min(180, Minz_Request::paramInt('fallback_timeout')));
+			$ntfyEnabled = Minz_Request::paramBoolean('ntfy_enabled');
+			$ntfyServerUrl = rtrim(trim(Minz_Request::paramString('ntfy_server_url', plaintext: true)), '/');
+			$ntfyServerUrl = $ntfyServerUrl !== '' ? $ntfyServerUrl : self::DEFAULT_NTFY_SERVER_URL;
+			$ntfyTopic = trim(Minz_Request::paramString('ntfy_topic', plaintext: true));
+			$ntfyToken = trim(Minz_Request::paramString('ntfy_token', plaintext: true));
+			$ntfyTemplate = trim(Minz_Request::paramString('ntfy_template', plaintext: true));
+			$ntfyTemplate = $ntfyTemplate !== '' ? $ntfyTemplate : self::DEFAULT_NTFY_TEMPLATE;
 
 			if (!$this->validApiUrl($apiUrl) || ($fallbackUrl !== '' && !$this->validApiUrl($fallbackUrl))) {
 				Minz_Request::bad('API base URLs must be valid HTTP or HTTPS URLs.', $this->configureRedirect());
@@ -97,6 +107,21 @@ final class AINotificationsExtension extends Minz_Extension {
 			}
 			if ($fallbackEnabled && ($fallbackUrl === '' || $fallbackModel === '')) {
 				Minz_Request::bad('Enable fallback only after providing its API URL and model.', $this->configureRedirect());
+				return;
+			}
+
+			if ($ntfyEnabled && !$this->validNtfyServerUrl($ntfyServerUrl)) {
+				Minz_Request::bad(
+					'The ntfy server must be a valid HTTP or HTTPS URL without a query string or fragment.',
+					$this->configureRedirect()
+				);
+				return;
+			}
+			if ($ntfyEnabled && !$this->validNtfyTopic($ntfyTopic)) {
+				Minz_Request::bad(
+					'Enter an ntfy topic using only letters, numbers, dots, underscores, or hyphens (up to 128 characters).',
+					$this->configureRedirect()
+				);
 				return;
 			}
 
@@ -118,6 +143,11 @@ final class AINotificationsExtension extends Minz_Extension {
 			$this->setUserConfigurationValue('batch_size', $batchSize);
 			$this->setUserConfigurationValue('enable_tags', Minz_Request::paramBoolean('enable_tags'));
 			$this->setUserConfigurationValue('feed_selection_mode', Minz_Request::paramString('feed_selection_mode', plaintext: true) === 'include' ? 'include' : 'exclude');
+			$this->setUserConfigurationValue('ntfy_enabled', $ntfyEnabled);
+			$this->setUserConfigurationValue('ntfy_server_url', $ntfyServerUrl);
+			$this->setUserConfigurationValue('ntfy_topic', $ntfyTopic);
+			$this->setUserConfigurationValue('ntfy_token', $ntfyToken);
+			$this->setUserConfigurationValue('ntfy_template', $ntfyTemplate);
 
 			$selectionJson = Minz_Request::paramString('feed_selection_json', plaintext: true);
 			$selection = json_decode($selectionJson, true);
@@ -243,6 +273,20 @@ final class AINotificationsExtension extends Minz_Extension {
 			in_array(strtolower((string)parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true);
 	}
 
+	private function validNtfyServerUrl(string $url): bool {
+		$parts = parse_url($url);
+		return filter_var($url, FILTER_VALIDATE_URL) !== false &&
+			is_array($parts) &&
+			in_array(strtolower((string)($parts['scheme'] ?? '')), ['http', 'https'], true) &&
+			isset($parts['host']) &&
+			!isset($parts['user']) && !isset($parts['pass']) &&
+			!isset($parts['query']) && !isset($parts['fragment']);
+	}
+
+	private function validNtfyTopic(string $topic): bool {
+		return strlen($topic) <= 128 && preg_match('/^[A-Za-z0-9._-]+$/D', $topic) === 1;
+	}
+
 	private function ensureSchema(): bool {
 		if (($this->getUserConfigurationInt('db_schema_version') ?? 0) >= 2) {
 			return true;
@@ -271,6 +315,8 @@ final class AINotificationsExtension extends Minz_Extension {
 			'batch_size' => self::DEFAULT_BATCH_SIZE, 'timeout' => self::DEFAULT_TIMEOUT,
 			'enable_tags' => true, 'feed_selection_mode' => 'exclude',
 			'feed_selection' => '{"categories":{},"feeds":{}}',
+			'ntfy_enabled' => false, 'ntfy_server_url' => self::DEFAULT_NTFY_SERVER_URL,
+			'ntfy_topic' => '', 'ntfy_token' => '', 'ntfy_template' => self::DEFAULT_NTFY_TEMPLATE,
 		];
 		foreach ($defaults as $key => $value) {
 			if ($this->getUserConfigurationValue($key) === null) {
@@ -435,8 +481,13 @@ final class AINotificationsExtension extends Minz_Extension {
 							continue;
 						}
 
-						$db->saveResult($entry, $result, $this->getUserConfigurationInt('threshold') ?? 8);
+						$threshold = $this->getUserConfigurationInt('threshold') ?? 8;
+						$db->saveResult($entry, $result, $threshold);
 						$db->complete((int)$job['id']);
+
+						if ($result['score'] >= $threshold) {
+							(new AINotificationsNtfy($this))->send($entry);
+						}
 					} catch (Throwable $e) {
 						$db->retry((int)$job['id'], (int)$job['attempts'], $e->getMessage());
 					}
