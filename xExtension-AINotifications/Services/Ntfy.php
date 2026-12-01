@@ -43,13 +43,11 @@ final class AINotificationsNtfy {
 			$message = mb_strcut($message, 0, self::MAX_MESSAGE_BYTES - 3, 'UTF-8') . '…';
 		}
 
-        $feed = $entry->feed();
-        $titleTemplate = $this->extension->getUserConfigurationString('ntfy_title_template')
-            ?? self::DEFAULT_TITLE_TEMPLATE;
-        $notificationTitle = $this->renderTemplate($titleTemplate, $entry);
-        $notificationTitle = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $notificationTitle) ?? '';
-        $notificationTitle = trim($notificationTitle);
-        $notificationTitle = trim(preg_replace('/[\r\n]+/u', ' ', $source . ' - ' . $articleTitle) ?? '');
+		$titleTemplate = $this->extension->getUserConfigurationString('ntfy_title_template')
+			?? self::DEFAULT_TITLE_TEMPLATE;
+		$notificationTitle = $this->renderTemplate($titleTemplate, $entry);
+		$notificationTitle = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $notificationTitle) ?? '';
+		$notificationTitle = trim($notificationTitle);
 
         $headers = [
             'Content-Type: text/plain; charset=utf-8',
