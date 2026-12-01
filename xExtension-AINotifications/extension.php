@@ -129,13 +129,23 @@ final class AINotificationsExtension extends Minz_Extension {
 		if ($feedbackValue !== '') {
 			try {
 				$db = new AINotificationsDatabase();
-				$db->saveFeedback(
-					Minz_Request::paramInt('feedback_feed_id'),
-					Minz_Request::paramString('feedback_guid', plaintext: true),
-					Minz_Request::paramString('feedback_entry_id', plaintext: true) ?: null,
-					$feedbackValue
-				);
-				Minz_Request::good('Article feedback saved.', [
+				$feedId = Minz_Request::paramInt('feedback_feed_id');
+				$guid = Minz_Request::paramString('feedback_guid', plaintext: true);
+
+				if ($feedbackValue === 'clear') {
+					$db->clearFeedback($feedId, $guid);
+					$successMessage = 'Article feedback cleared.';
+				} else {
+					$db->saveFeedback(
+						$feedId,
+						$guid,
+						Minz_Request::paramString('feedback_entry_id', plaintext: true) ?: null,
+						$feedbackValue
+					);
+					$successMessage = 'Article feedback saved.';
+				}
+
+				Minz_Request::good($successMessage, [
 					'c' => 'extension', 'a' => 'configure', 'params' => ['e' => urlencode($this->getName())],
 				]);
 			} catch (Throwable $e) {
