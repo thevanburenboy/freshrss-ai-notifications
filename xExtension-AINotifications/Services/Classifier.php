@@ -237,8 +237,8 @@ PROMPT;
 				'status' => $status,
 			];
 		}
-			$decoded = json_decode($matches[0], true);
-		}
+		$decoded = json_decode(trim($text), true);
+
 		if (!is_array($decoded) || !isset($decoded['score']) || !is_numeric($decoded['score'])) {
 			Minz_Log::warning('AI Notifications model returned invalid classification JSON.');
 			return ['classification' => null, 'status' => $status];
