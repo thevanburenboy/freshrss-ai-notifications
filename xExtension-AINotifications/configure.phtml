@@ -9,6 +9,11 @@ $selectionMode = $this->getUserConfigurationString('feed_selection_mode') ?? 'ex
 $selectionJson = json_encode($rules, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 $recentResults = $this->getRecentResults();
 $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()));
+$feedbackLabel = match ($feedback) {
+	'good' => 'Good',
+	'bad' => 'Bad',
+	default => '',
+};
 ?>
 <form action="<?= $configureUrl ?>" method="post" id="ai-notifications-settings">
 	<input type="hidden" name="_csrf" value="<?= FreshRSS_Auth::csrfToken() ?>" />
@@ -270,7 +275,8 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<?php else: ?>
 		<?php foreach ($recentResults as $item): ?>
 			<?php
-			$isSkipped = $item['decision'] === 'skip';
+			$currentThreshold = $this->getUserConfigurationInt('threshold') ?? 8;
+			$isAboveThreshold = (int)$item['score'] >= $currentThreshold;
 			$feedback = is_string($item['feedback'] ?? null) ? $item['feedback'] : '';
 			$title = trim((string)($item['entry_title'] ?? '')) ?: (string)$item['guid'];
 			$link = (string)($item['entry_link'] ?? '');
@@ -280,24 +286,24 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 			<div style="margin:.8em 0; padding:.7em; border:1px solid var(--border-color, #888); border-radius:5px;">
 				<div style="display:flex; flex-wrap:wrap; gap:.5em; align-items:center;">
 					<strong><?php if ($safeLink !== ''): ?><a href="<?= $escape($safeLink) ?>" target="_blank" rel="noopener noreferrer"><?= $escape($title) ?></a><?php else: ?><?= $escape($title) ?><?php endif; ?></strong>
-					<span class="help">Score: <?= (int)$item['score'] ?>/10 · <?= $isSkipped ? 'Not selected' : 'Selected' ?></span>
+					<span class="help">Score: <?= (int)$item['score'] ?>/10 · <?= $isAboveThreshold ? 'Selected' : 'Not selected' ?></span>
 				</div>
 				<p class="help"><?= $escape((string)($item['feed_name'] ?? '')) ?> · <?= $escape((string)$item['model']) ?> (<?= $escape((string)$item['provider']) ?>)</p>
 				<p><?= $escape((string)$item['reason']) ?></p>
 				<?php if ($feedback !== ''): ?>
-					<p><strong>Your feedback:</strong> <?= $escape(str_replace('_', ' ', $feedback)) ?></p>
+					<p><strong>Your feedback:</strong> <?= $escape($feedbackLabel) ?></p>
 				<?php endif; ?>
 				<form action="<?= $configureUrl ?>" method="post" style="display:flex; flex-wrap:wrap; gap:.5em;">
 					<input type="hidden" name="_csrf" value="<?= FreshRSS_Auth::csrfToken() ?>" />
 					<input type="hidden" name="feedback_feed_id" value="<?= (int)$item['feed_id'] ?>" />
 					<input type="hidden" name="feedback_guid" value="<?= $escape((string)$item['guid']) ?>" />
 					<input type="hidden" name="feedback_entry_id" value="<?= $escape((string)($item['entry_id'] ?? '')) ?>" />
-					<?php if ($isSkipped): ?>
-						<button type="submit" class="btn" name="feedback_value" value="glad_skipped">Glad it skipped</button>
-						<button type="submit" class="btn" name="feedback_value" value="wish_notified">Wish it notified me</button>
+					<?php if ($isAboveThreshold): ?>
+						<button type="submit" class="btn" name="feedback_value" value="good">Good notification</button>
+						<button type="submit" class="btn" name="feedback_value" value="bad">Shouldn't have notified</button>
 					<?php else: ?>
-						<button type="submit" class="btn" name="feedback_value" value="good_notification">Good notification</button>
-						<button type="submit" class="btn" name="feedback_value" value="bad_notification">Shouldn't have notified</button>
+						<button type="submit" class="btn" name="feedback_value" value="good">Wish it notified me</button>
+						<button type="submit" class="btn" name="feedback_value" value="bad">Glad it skipped</button>
 					<?php endif; ?>
 				</form>
 			</div>
