@@ -17,7 +17,7 @@ final class AINotificationsExtension extends Minz_Extension {
 	private bool $processingQueue = false;
 	private bool $schemaReady = false;
 	private const DEFAULT_NTFY_SERVER_URL = 'https://ntfy.sh';
-	private const DEFAULT_NTFY_TEMPLATE = "{source} - {title}\n\n{content}";
+	private const DEFAULT_NTFY_TEMPLATE = "{content}";
 
 	#[\Override]
 	public function init(): void {
@@ -119,7 +119,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			}
 			if ($ntfyEnabled && !$this->validNtfyTopic($ntfyTopic)) {
 				Minz_Request::bad(
-					'Enter an ntfy topic using only letters, numbers, dots, underscores, or hyphens (up to 128 characters).',
+					'Enter an ntfy topic using only letters, numbers, dots, underscores, or hyphens (up to 64 characters).',
 					$this->configureRedirect()
 				);
 				return;
@@ -284,7 +284,7 @@ final class AINotificationsExtension extends Minz_Extension {
 	}
 
 	private function validNtfyTopic(string $topic): bool {
-		return strlen($topic) <= 128 && preg_match('/^[A-Za-z0-9._-]+$/D', $topic) === 1;
+		return strlen($topic) <= 64 && preg_match('/^[A-Za-z0-9._-]+$/D', $topic) === 1;
 	}
 
 	private function ensureSchema(): bool {

@@ -4,7 +4,7 @@ Classify new FreshRSS articles in selected categories/feeds against a natural la
 ## ntfy notifications
 Enable **Send qualifying articles to ntfy** in the extension settings, then enter your ntfy topic. The server defaults to `https://ntfy.sh`; self-hosted servers and an optional Bearer access token are supported.
 
-Notifications are sent after classification for articles whose score meets the configured minimum relevance score. The default message template is:
+Notifications are sent after classification for articles whose score meets the configured minimum relevance score. The default notification template is:
 ```text
 {source} - {title}
 

@@ -187,7 +187,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<div class="form-group">
 		<label class="group-name" for="ntfy_topic">ntfy topic</label>
 		<div class="group-controls">
-			<input type="text" name="ntfy_topic" id="ntfy_topic" class="w100" maxlength="128" placeholder="my-freshrss-topic" value="<?= $escape($this->getUserConfigurationString('ntfy_topic') ?? '') ?>" />
+			<input type="text" name="ntfy_topic" id="ntfy_topic" class="w100" maxlength="64" placeholder="my-freshrss-topic" value="<?= $escape($this->getUserConfigurationString('ntfy_topic') ?? '') ?>" />
 			<p class="help">Use a hard-to-guess topic name. ntfy.sh topics are public to anyone who knows the name.</p>
 		</div>
 	</div>
@@ -208,7 +208,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<div class="form-group">
 		<label class="group-name" for="ntfy_template">Message template</label>
 		<div class="group-controls">
-			<textarea name="ntfy_template" id="ntfy_template" class="w100" rows="6"><?= $escape($this->getUserConfigurationString('ntfy_template') ?? "{source} - {title}\n\n{content}") ?></textarea>
+			<textarea name="ntfy_template" id="ntfy_template" class="w100" rows="6"><?= $escape($this->getUserConfigurationString('ntfy_template') ?? "{content}") ?></textarea>
 			<p class="help">Available: {source} or {feed_name}, {title}, {content} or {body}, {url} or {link}, {date}, {date_published}, {date_timestamp}, {author}, {feed_url}, {tags}, and {user}. Article content is sent as plain text. Messages longer than 4,000 bytes are shortened.</p>
 		</div>
 	</div>

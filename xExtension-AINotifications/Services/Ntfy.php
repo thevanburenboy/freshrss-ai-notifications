@@ -6,7 +6,7 @@ declare(strict_types=1);
 final class AINotificationsNtfy {
 	private const MAX_MESSAGE_BYTES = 4000;
 	private const DEFAULT_SERVER_URL = 'https://ntfy.sh';
-	private const DEFAULT_TEMPLATE = "{source} - {title}\n\n{content}";
+	private const DEFAULT_TEMPLATE = "{content}";
 
 	public function __construct(private readonly AINotificationsExtension $extension) {}
 
@@ -42,7 +42,20 @@ final class AINotificationsNtfy {
 			$message = mb_strcut($message, 0, self::MAX_MESSAGE_BYTES - 3, 'UTF-8') . '…';
 		}
 
-		$headers = ['Content-Type: text/plain; charset=utf-8', 'Accept: application/json'];
+        $feed = $entry->feed();
+        $source = html_entity_decode($feed?->name() ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $articleTitle = html_entity_decode($entry->title(), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $notificationTitle = trim(preg_replace('/[\r\n]+/u', ' ', $source . ' - ' . $articleTitle) ?? '');
+
+        $headers = [
+            'Content-Type: text/plain; charset=utf-8',
+            'Accept: application/json',
+            'Title: ' . mb_substr($notificationTitle, 0, 250),
+        ];
+        $iconUrl = $feed?->favicon(absolute: true) ?? '';
+        if ($iconUrl !== '' && filter_var($iconUrl, FILTER_VALIDATE_URL) !== false) {
+            $headers[] = 'Icon: ' . $iconUrl;
+        }
 		$token = trim($this->extension->getUserConfigurationString('ntfy_token') ?? '');
 		if ($token !== '') {
 			$headers[] = 'Authorization: Bearer ' . $token;
