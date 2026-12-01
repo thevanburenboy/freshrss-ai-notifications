@@ -37,7 +37,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$db = new AINotificationsDatabase();
 			$ok = $db->installSchema();
 			if ($ok) {
-				$this->setUserConfigurationValue('db_schema_version', 2);
+				$this->setUserConfigurationValue('db_schema_version', 3);
 			}
 			return $ok ? true : 'Could not create AI Notifications database tables. Check the FreshRSS log.';
 		} catch (Throwable $e) {
@@ -294,13 +294,13 @@ final class AINotificationsExtension extends Minz_Extension {
 	}
 
 	private function ensureSchema(): bool {
-		if (($this->getUserConfigurationInt('db_schema_version') ?? 0) >= 2) {
+		if (($this->getUserConfigurationInt('db_schema_version') ?? 0) >= 3) {
 			return true;
 		}
 		try {
 			$ok = (new AINotificationsDatabase())->installSchema();
 			if ($ok) {
-				$this->setUserConfigurationValue('db_schema_version', 2);
+				$this->setUserConfigurationValue('db_schema_version', 3);
 			}
 			return $ok;
 		} catch (Throwable $e) {

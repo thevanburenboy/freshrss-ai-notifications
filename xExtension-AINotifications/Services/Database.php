@@ -68,6 +68,15 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 			'ALTER TABLE `_ai_notifications_results` ADD COLUMN IF NOT EXISTS entry_link TEXT NOT NULL DEFAULT \'\'',
 			'ALTER TABLE `_ai_notifications_results` ADD COLUMN IF NOT EXISTS feed_name TEXT NOT NULL DEFAULT \'\'',
 			'ALTER TABLE `_ai_notifications_results` ADD COLUMN IF NOT EXISTS provider VARCHAR(32) NOT NULL DEFAULT \'primary\'',
+			<<<'SQL'
+			UPDATE `_ai_notifications_feedback`
+			SET feedback = CASE
+				WHEN feedback IN ('good_notification', 'wish_notified') THEN 'good'
+				WHEN feedback IN ('bad_notification', 'glad_skipped') THEN 'bad'
+				ELSE feedback
+			END
+			WHERE feedback IN ('good_notification', 'wish_notified', 'bad_notification', 'glad_skipped')
+			SQL,
 		];
 		foreach ($migrations as $statement) {
 			if ($this->pdo->exec($statement) === false) {
@@ -226,7 +235,7 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 	}
 
 	public function saveFeedback(int $feedId, string $guid, ?string $entryId, string $feedback): void {
-		$allowed = ['glad_skipped', 'wish_notified', 'good_notification', 'bad_notification'];
+		$allowed = ['good', 'bad'];
 		if (!in_array($feedback, $allowed, true)) {
 			throw new InvalidArgumentException('Unsupported AI Notifications feedback value.');
 		}
