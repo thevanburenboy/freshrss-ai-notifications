@@ -9,11 +9,6 @@ $selectionMode = $this->getUserConfigurationString('feed_selection_mode') ?? 'ex
 $selectionJson = json_encode($rules, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 $recentResults = $this->getRecentResults();
 $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()));
-$feedbackLabel = match ($feedback) {
-	'good' => 'Good',
-	'bad' => 'Bad',
-	default => '',
-};
 ?>
 <form action="<?= $configureUrl ?>" method="post" id="ai-notifications-settings">
 	<input type="hidden" name="_csrf" value="<?= FreshRSS_Auth::csrfToken() ?>" />
@@ -278,6 +273,11 @@ $feedbackLabel = match ($feedback) {
 			$currentThreshold = $this->getUserConfigurationInt('threshold') ?? 8;
 			$isAboveThreshold = (int)$item['score'] >= $currentThreshold;
 			$feedback = is_string($item['feedback'] ?? null) ? $item['feedback'] : '';
+			$feedbackLabel = match ($feedback) {
+				'good' => 'Good',
+				'bad' => 'Bad',
+				default => '',
+			};
 			$title = trim((string)($item['entry_title'] ?? '')) ?: (string)$item['guid'];
 			$link = (string)($item['entry_link'] ?? '');
 			$linkScheme = strtolower((string)parse_url($link, PHP_URL_SCHEME));
