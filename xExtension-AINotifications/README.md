@@ -1,5 +1,5 @@
 # FreshRSS AI Notifications
-Classify new FreshRSS articles in selected categories/feeds against a natural language interest profile and send high-scoring articles to ntfy or n8n (coming soon).
+Classify new FreshRSS articles in selected categories/feeds against a natural-language interest profile, then send qualifying articles to ntfy, a JSON Webhook, or both.
 
 ## ntfy notifications
 Enable **Send qualifying articles to ntfy** in the extension settings, then enter your ntfy topic. The server defaults to `https://ntfy.sh`; self-hosted servers and an optional Bearer access token are supported.
@@ -16,6 +16,16 @@ Templates support {source} / {feed_name}, {title}, {content} / {body}, {url} / {
 Notifications can open either the article in FreshRSS or the original article URL when clicked. Two optional buttons can be enabled in the notification and configured to send "More like this" or "Less like this" feedback, or open the FreshRSS or original article URL.
 
 Feedback buttons use a signed HTTP action to deliver silently without user interaction. Install and enable the companion system extension `xExtension-AINotificationsFeedbackAPI` and enable FreshRSS API access under **Administration → Authentication**. After saving feedback, the helper asks ntfy to update the same notification without its action buttons. This works on ntfy clients that support notification updates; if that update fails, the feedback is still saved and the buttons may remain.
+
+## Webhook
+
+Enable **Send qualifying articles to a Webhook** and enter a receiver URL. The extension sends one JSON POST for each article at or above the relevance threshold. The GReader-style article fields stay at the JSON root; `ai_notifications` contains the AI decision, and `feedback` contains the callback endpoint and signed `good` / `bad` request bodies.
+
+An optional shared secret is sent as `X-FreshRSS-Pass`. The receiver can ignore that header if it does not use authentication.
+
+To return feedback, POST one of the signed objects in `feedback.actions.good` or `feedback.actions.bad` to `feedback.endpoint`. The callback requires the companion system extension `xExtension-AINotificationsFeedbackAPI` and FreshRSS API access. Webhook feedback is saved without changing an ntfy notification.
+
+This is a fixed JSON layout. A receiver such as n8n can map its fields into its own workflow.
 
 ### Classification
 The extension uses an OpenAI-compatible chat completions API to score new articles against the saved interest profile and system prompt. An optional fallback provider can be configured to be used in event of a failure from the primary model. Classification results and user feedback are stored per FreshRSS user, while the database queue keeps model requests outside the feed import transaction.
