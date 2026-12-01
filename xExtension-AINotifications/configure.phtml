@@ -13,7 +13,8 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 <form action="<?= $configureUrl ?>" method="post" id="ai-notifications-settings">
 	<input type="hidden" name="_csrf" value="<?= FreshRSS_Auth::csrfToken() ?>" />
 
-	<legend>Primary AI provider</legend>
+	<details class="box" style="margin: .6em 0; padding: .6em; border: 1px solid var(--border-color, #888); border-radius: 5px;">
+		<summary style="cursor:pointer;"><strong>Primary AI provider</strong></summary>
 	<div class="form-group">
 		<label class="group-name" for="api_url">OpenAI-compatible API base URL</label>
 		<div class="group-controls">
@@ -52,8 +53,10 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 			<p class="help">Tests the values currently entered above. Does not save settings or classify an article.</p>
 		</div>
 	</div>
+	</details>
 
-	<legend>Fallback AI provider</legend>
+	<details class="box" style="margin: .6em 0; padding: .6em; border: 1px solid var(--border-color, #888); border-radius: 5px;">
+		<summary style="cursor:pointer;"><strong>Fallback AI provider</strong></summary>
 	<div class="form-group">
 		<label class="group-name" for="fallback_enabled">Enable automatic fallback</label>
 		<div class="group-controls">
@@ -99,6 +102,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 			<p class="help">Tests the fallback independently, even when automatic fallback is disabled. Does not save settings or classify an article.</p>
 		</div>
 	</div>
+	</details>
 
 	<legend>Your interests</legend>
 	<div class="form-group">
@@ -126,7 +130,8 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 
-	<legend>Feed selection</legend>
+	<details class="box" style="margin: .6em 0; padding: .6em; border: 1px solid var(--border-color, #888); border-radius: 5px;">
+		<summary style="cursor:pointer;"><strong>Feed selection</strong></summary>
 	<div class="form-group">
 		<label class="group-name">How should selected feeds be treated?</label>
 		<div class="group-controls">
@@ -167,6 +172,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 			</details>
 		<?php endforeach; ?>
 	</div>
+	</details>
 
 	<legend>Classification</legend>
 	<div class="form-group">
@@ -176,7 +182,9 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 			<p class="help">Articles at or above this score receive the AI: Notify tag and are sent to ntfy when notifications are enabled.</p>
 		</div>
 	</div>
-	<legend>Basic ntfy notifications</legend>
+
+	<details class="box" style="margin: .6em 0; padding: .6em; border: 1px solid var(--border-color, #888); border-radius: 5px;">
+		<summary style="cursor:pointer;"><strong>Basic ntfy notifications</strong></summary>
 	<div class="form-group">
 		<label class="group-name" for="ntfy_enabled">Send qualifying articles to ntfy</label>
 		<div class="group-controls">
@@ -269,6 +277,8 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 	<p class="help">More like this and Less like this require the system extension <code>xExtension-AINotificationsFeedbackAPI</code> and FreshRSS API access.</p>
+	</details>
+
 	<div class="form-group">
 		<label class="group-name" for="max_content_length">Maximum feed-content characters</label>
 		<div class="group-controls">
@@ -306,7 +316,8 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 </form>
 
 <section id="ai-classification-history">
-	<legend>Recent classifications and feedback</legend>
+	<details class="box" style="margin: .6em 0; padding: .6em; border: 1px solid var(--border-color, #888); border-radius: 5px;">
+		<summary style="cursor:pointer;"><strong>Recent classifications and feedback</strong></summary>
 	<p class="help">This lets you give feedback on articles that were not selected for notification as well as those that were. Feedback is saved for future preference learning.</p>
 	<?php if ($recentResults === []): ?>
 		<p class="help">No classified articles yet.</p>
@@ -352,4 +363,5 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 			</div>
 		<?php endforeach; ?>
 	<?php endif; ?>
+	</details>
 </section>
