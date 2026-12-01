@@ -173,7 +173,57 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		<label class="group-name" for="threshold">Minimum relevance score</label>
 		<div class="group-controls">
 			<input type="number" name="threshold" id="threshold" min="0" max="10" value="<?= $this->getUserConfigurationInt('threshold') ?? 8 ?>" />
-			<p class="help">Articles at or above this score receive the AI: Notify tag. Notification delivery will be added in a later milestone.</p>
+			<p class="help">Articles at or above this score receive the AI: Notify tag and are sent to ntfy when notifications are enabled.</p>
+		</div>
+	</div>
+	<legend>Basic ntfy notifications</legend>
+	<div class="form-group">
+		<label class="group-name" for="ntfy_enabled">Send qualifying articles to ntfy</label>
+		<div class="group-controls">
+			<input type="checkbox" name="ntfy_enabled" id="ntfy_enabled" value="1" <?= ($this->getUserConfigurationBool('ntfy_enabled') ?? false) ? 'checked' : '' ?> />
+			<p class="help">Sends an ntfy message after an article reaches the relevance threshold above. Notifications are off until enabled here.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="ntfy_topic">ntfy topic</label>
+		<div class="group-controls">
+			<input type="text" name="ntfy_topic" id="ntfy_topic" class="w100" maxlength="64" placeholder="my-freshrss-topic" value="<?= $escape($this->getUserConfigurationString('ntfy_topic') ?? '') ?>" />
+			<p class="help">Use a hard-to-guess topic name. ntfy.sh topics are public to anyone who knows the name.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="ntfy_server_url">ntfy server</label>
+		<div class="group-controls">
+			<input type="url" name="ntfy_server_url" id="ntfy_server_url" class="w100" value="<?= $escape($this->getUserConfigurationString('ntfy_server_url') ?? 'https://ntfy.sh') ?>" />
+			<p class="help">Defaults to https://ntfy.sh. Set this to your own ntfy server if you self-host.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="ntfy_token">ntfy access token</label>
+		<div class="group-controls">
+			<input type="password" name="ntfy_token" id="ntfy_token" class="w100" autocomplete="new-password" value="<?= $escape($this->getUserConfigurationString('ntfy_token') ?? '') ?>" />
+			<p class="help">Optional. Used as a Bearer token for a server or topic that requires authentication. Use HTTPS when sending a token over a network.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="ntfy_include_icon">Include feed icon</label>
+		<div class="group-controls">
+			<input type="checkbox" name="ntfy_include_icon" id="ntfy_include_icon" value="1" <?= ($this->getUserConfigurationBool('ntfy_include_icon') ?? true) ? 'checked' : '' ?> />
+			<p class="help">Pass the feed favicon to ntfy as the notification icon.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="ntfy_title_template">Notification title template</label>
+		<div class="group-controls">
+			<input type="text" name="ntfy_title_template" id="ntfy_title_template" class="w100" value="<?= $escape($this->getUserConfigurationString('ntfy_title_template') ?? '{source} - {title}') ?>" />
+			<p class="help">Default: {source} - {title}. Uses the same FreshRSS variables as the body template.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="ntfy_template">Message template</label>
+		<div class="group-controls">
+			<textarea name="ntfy_template" id="ntfy_template" class="w100" rows="6"><?= $escape($this->getUserConfigurationString('ntfy_template') ?? "{content}") ?></textarea>
+			<p class="help">Available: {source} or {feed_name}, {title}, {content} or {body}, {url} or {link}, {date}, {date_published}, {date_timestamp}, {author}, {feed_url}, {tags}, and {user}. Article content is sent as plain text. Messages longer than 4,000 bytes are shortened.</p>
 		</div>
 	</div>
 	<div class="form-group">
