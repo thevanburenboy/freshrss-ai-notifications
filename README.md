@@ -1,6 +1,5 @@
 TODO:
 - Add optional n8n integration to be used instead of or alongside ntfy integration
-- Put grouped settings under expansion headers to reduce screen space when extension is opened
 - Implement training for LLM based on feedback history and optional max-life on feedback to allow for preferences changing over time. Feedback as a nudge and not a replacement for user-listed preferences. Make sure LLM views feedback as relative to the score out of 10 it gave the article
 - Implement optional training dataset of articles in FreshRSS that were read (to correlate with topics the user may find interesting) but not from AutoRead method such as rules or duplicate GUID (to try and only interpret articles the user marked as read or opened, instead of those automatically marked as read by a rule or other automatic function)
 - Implement an awareness of already reviewed topics to reduce duplicate notifications (e.g., give an article an 8/10 but don't send because an almost identical article from another source was already given an 8/10 in the past X minutes) and notification spamming. Should be able to analyze whether a seemingly-repetitive article is new analysis (aka good/don't discount) versus a ticker-esque repeat of the same topic, to allow for new analysis on a repeated topic to filter through even if it suppresses repetitive articles.
