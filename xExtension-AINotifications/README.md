@@ -15,5 +15,7 @@ Templates support {source} / {feed_name}, {title}, {content} / {body}, {url} / {
 
 Notifications can open either the article in FreshRSS or the original article URL when clicked. Two optional buttons can be enabled in the notification and configured to send "More like this" or "Less like this" feedback, or open the FreshRSS or original article URL.
 
+Feedback buttons use a signed HTTP action to deliver silently without user interaction. Install and enable the companion system extension `xExtension-AINotificationsFeedbackAPI` and enable FreshRSS API access under **Administration → Authentication**. After saving feedback, the helper asks ntfy to update the same notification without its action buttons. This works on ntfy clients that support notification updates; if that update fails, the feedback is still saved and the buttons may remain.
+
 ### Classification
 The extension uses an OpenAI-compatible chat completions API to score new articles against the saved interest profile and system prompt. An optional fallback provider can be configured to be used in event of a failure from the primary model. Classification results and user feedback are stored per FreshRSS user, while the database queue keeps model requests outside the feed import transaction.

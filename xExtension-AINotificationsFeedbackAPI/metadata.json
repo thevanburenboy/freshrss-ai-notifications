@@ -1,0 +1,9 @@
+{
+  "name": "AINotificationsFeedbackAPI",
+  "author": "thevanburenboys",
+  "description": "Receives signed ntfy feedback actions for AI Notifications.",
+  "version": "0.1.0",
+  "entrypoint": "AINotificationsFeedbackAPI",
+  "type": "system",
+  "compatibility": "1.31.0"
+}
