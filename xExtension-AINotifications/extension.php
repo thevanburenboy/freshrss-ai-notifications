@@ -67,8 +67,14 @@ final class AINotificationsExtension extends Minz_Extension {
 		}
 
 		if (Minz_Request::isPost()) {
-			$apiUrl = $this->normalizeApiUrl(Minz_Request::paramString('api_url', plaintext: true));
-			$apiKey = trim(Minz_Request::paramString('api_key', plaintext: true));
+			$testProvider = trim(Minz_Request::paramString('test_provider', plaintext: true));
+
+			if ($testProvider !== '') {
+				$this->handleProviderTest($testProvider);
+				return;
+			}
+
+			$apiUrl = $this->normalizeApiUrl(Minz_Request::paramString('api_url', plaintext: true));			$apiKey = trim(Minz_Request::paramString('api_key', plaintext: true));
 			$model = trim(Minz_Request::paramString('model', plaintext: true));
 			$fallbackEnabled = Minz_Request::paramBoolean('fallback_enabled');
 			$fallbackUrl = $this->normalizeApiUrl(Minz_Request::paramString('fallback_api_url', plaintext: true));
@@ -120,6 +126,101 @@ final class AINotificationsExtension extends Minz_Extension {
 		}
 
 		$this->ensureDefaults();
+	}
+
+	private function handleProviderTest(string $which): void {
+		if (!in_array($which, ['primary', 'fallback'], true)) {
+			Minz_Request::bad('Unknown provider test requested.', $this->configureRedirect());
+			return;
+		}
+
+		$isFallback = $which === 'fallback';
+
+		$urlField = $isFallback ? 'fallback_api_url' : 'api_url';
+		$keyField = $isFallback ? 'fallback_api_key' : 'api_key';
+		$modelField = $isFallback ? 'fallback_model' : 'model';
+		$timeoutField = $isFallback ? 'fallback_timeout' : 'timeout';
+
+		$url = $this->normalizeApiUrl(
+			Minz_Request::paramString($urlField, plaintext: true)
+		);
+		$key = trim(Minz_Request::paramString($keyField, plaintext: true));
+		$model = trim(Minz_Request::paramString($modelField, plaintext: true));
+		$timeout = max(5, min(180, Minz_Request::paramInt($timeoutField)));
+
+		if ($model === '' && !$isFallback) {
+			$model = self::DEFAULT_MODEL;
+		}
+
+		$label = $isFallback ? 'Fallback' : 'Primary';
+
+		if ($url === '' || $model === '') {
+			Minz_Request::bad(
+				$label . ' provider requires an API URL and model.',
+				$this->configureRedirect()
+			);
+			return;
+		}
+
+		if (!$this->validApiUrl($url)) {
+			Minz_Request::bad(
+				$label . ' provider has an invalid API URL.',
+				$this->configureRedirect()
+			);
+			return;
+		}
+
+		$provider = [
+			'enabled' => true,
+			'url' => $url,
+			'key' => $key,
+			'model' => $model,
+			'timeout' => $timeout,
+		];
+
+		try {
+			$result = (new AINotificationsClassifier($this))->testProvider($provider);
+		} catch (Throwable $e) {
+			Minz_Log::warning(
+				'AI Notifications ' . strtolower($label) . ' provider test failed: ' . $e->getMessage()
+			);
+
+			Minz_Request::bad(
+				$label . ' provider test encountered an unexpected error. Check the FreshRSS logs.',
+				$this->configureRedirect()
+			);
+			return;
+		}
+
+		if ($result['success']) {
+			Minz_Request::good(
+				sprintf(
+					'%s provider connection successful! Model "%s" returned a response (HTTP %d).',
+					$label,
+					$model,
+					$result['status']
+				),
+				$this->configureRedirect()
+			);
+			return;
+		}
+
+		$status = $result['status'];
+
+		$message = match ($status) {
+			-429 => 'FreshRSS is temporarily suppressing requests because of an existing rate-limit timer.',
+			0 => 'No HTTP response. Check network connectivity, address, and timeout.',
+			200 => 'The provider returned HTTP 200 but no usable assistant response.',
+			401, 403 => 'Authentication failed. Check the API key and permissions.',
+			404 => 'Endpoint or model not found. Check the API URL and model identifier.',
+			429 => 'The provider reports a rate limit or exhausted quota.',
+			default => 'The provider returned HTTP status ' . $status . '.',
+		};
+
+		Minz_Request::bad(
+			$label . ' provider test failed: ' . $message,
+			$this->configureRedirect()
+		);
 	}
 
 	private function configureRedirect(): array {

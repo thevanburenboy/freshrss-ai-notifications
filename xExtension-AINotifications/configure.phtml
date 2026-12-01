@@ -40,6 +40,19 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 
+	<div class="form-group">
+		<div class="group-controls">
+			<button type="submit"
+				class="btn"
+				name="test_provider"
+				value="primary"
+				formnovalidate>
+				Test primary connection
+			</button>
+			<p class="help">Tests the values currently entered above. Does not save settings or classify an article.</p>
+		</div>
+	</div>
+
 	<legend>Fallback AI provider</legend>
 	<div class="form-group">
 		<label class="group-name" for="fallback_enabled">Enable automatic fallback</label>
@@ -71,6 +84,19 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		<label class="group-name" for="fallback_timeout">Fallback request timeout (seconds)</label>
 		<div class="group-controls">
 			<input type="number" name="fallback_timeout" id="fallback_timeout" min="5" max="180" value="<?= $this->getUserConfigurationInt('fallback_timeout') ?? 45 ?>" />
+		</div>
+	</div>
+
+	<div class="form-group">
+		<div class="group-controls">
+			<button type="submit"
+				class="btn"
+				name="test_provider"
+				value="fallback"
+				formnovalidate>
+				Test fallback connection
+			</button>
+			<p class="help">Tests the fallback independently, even when automatic fallback is disabled. Does not save settings or classify an article.</p>
 		</div>
 	</div>
 
