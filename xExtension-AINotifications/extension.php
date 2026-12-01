@@ -17,6 +17,7 @@ final class AINotificationsExtension extends Minz_Extension {
 	private bool $processingQueue = false;
 	private bool $schemaReady = false;
 	private const DEFAULT_NTFY_SERVER_URL = 'https://ntfy.sh';
+	private const DEFAULT_NTFY_TITLE_TEMPLATE = '{source} - {title}';
 	private const DEFAULT_NTFY_TEMPLATE = "{content}";
 
 	#[\Override]
@@ -98,6 +99,9 @@ final class AINotificationsExtension extends Minz_Extension {
 			$ntfyServerUrl = $ntfyServerUrl !== '' ? $ntfyServerUrl : self::DEFAULT_NTFY_SERVER_URL;
 			$ntfyTopic = trim(Minz_Request::paramString('ntfy_topic', plaintext: true));
 			$ntfyToken = trim(Minz_Request::paramString('ntfy_token', plaintext: true));
+			$ntfyIncludeIcon = Minz_Request::paramBoolean('ntfy_include_icon');
+			$ntfyTitleTemplate = trim(Minz_Request::paramString('ntfy_title_template', plaintext: true));
+			$ntfyTitleTemplate = $ntfyTitleTemplate !== '' ? $ntfyTitleTemplate : self::DEFAULT_NTFY_TITLE_TEMPLATE;
 			$ntfyTemplate = trim(Minz_Request::paramString('ntfy_template', plaintext: true));
 			$ntfyTemplate = $ntfyTemplate !== '' ? $ntfyTemplate : self::DEFAULT_NTFY_TEMPLATE;
 
@@ -147,6 +151,8 @@ final class AINotificationsExtension extends Minz_Extension {
 			$this->setUserConfigurationValue('ntfy_server_url', $ntfyServerUrl);
 			$this->setUserConfigurationValue('ntfy_topic', $ntfyTopic);
 			$this->setUserConfigurationValue('ntfy_token', $ntfyToken);
+			$this->setUserConfigurationValue('ntfy_include_icon', $ntfyIncludeIcon);
+			$this->setUserConfigurationValue('ntfy_title_template', $ntfyTitleTemplate);
 			$this->setUserConfigurationValue('ntfy_template', $ntfyTemplate);
 
 			$selectionJson = Minz_Request::paramString('feed_selection_json', plaintext: true);
@@ -317,6 +323,8 @@ final class AINotificationsExtension extends Minz_Extension {
 			'feed_selection' => '{"categories":{},"feeds":{}}',
 			'ntfy_enabled' => false, 'ntfy_server_url' => self::DEFAULT_NTFY_SERVER_URL,
 			'ntfy_topic' => '', 'ntfy_token' => '', 'ntfy_template' => self::DEFAULT_NTFY_TEMPLATE,
+			'ntfy_include_icon' => true,
+			'ntfy_title_template' => self::DEFAULT_NTFY_TITLE_TEMPLATE,
 		];
 		foreach ($defaults as $key => $value) {
 			if ($this->getUserConfigurationValue($key) === null) {

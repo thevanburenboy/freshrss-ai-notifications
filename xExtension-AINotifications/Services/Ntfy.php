@@ -6,6 +6,7 @@ declare(strict_types=1);
 final class AINotificationsNtfy {
 	private const MAX_MESSAGE_BYTES = 4000;
 	private const DEFAULT_SERVER_URL = 'https://ntfy.sh';
+    private const DEFAULT_TITLE_TEMPLATE = '{source} - {title}';
 	private const DEFAULT_TEMPLATE = "{content}";
 
 	public function __construct(private readonly AINotificationsExtension $extension) {}
@@ -43,8 +44,11 @@ final class AINotificationsNtfy {
 		}
 
         $feed = $entry->feed();
-        $source = html_entity_decode($feed?->name() ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $articleTitle = html_entity_decode($entry->title(), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $titleTemplate = $this->extension->getUserConfigurationString('ntfy_title_template')
+            ?? self::DEFAULT_TITLE_TEMPLATE;
+        $notificationTitle = $this->renderTemplate($titleTemplate, $entry);
+        $notificationTitle = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $notificationTitle) ?? '';
+        $notificationTitle = trim($notificationTitle);
         $notificationTitle = trim(preg_replace('/[\r\n]+/u', ' ', $source . ' - ' . $articleTitle) ?? '');
 
         $headers = [
@@ -52,9 +56,12 @@ final class AINotificationsNtfy {
             'Accept: application/json',
             'Title: ' . mb_substr($notificationTitle, 0, 250),
         ];
-        $iconUrl = $feed?->favicon(absolute: true) ?? '';
-        if ($iconUrl !== '' && filter_var($iconUrl, FILTER_VALIDATE_URL) !== false) {
-            $headers[] = 'Icon: ' . $iconUrl;
+        if ($this->extension->getUserConfigurationBool('ntfy_include_icon') ?? true) {
+            $feed = $entry->feed();
+            $iconUrl = $feed?->favicon(absolute: true) ?? '';
+            if ($iconUrl !== '' && filter_var($iconUrl, FILTER_VALIDATE_URL) !== false) {
+                $headers[] = 'Icon: ' . $iconUrl;
+            }
         }
 		$token = trim($this->extension->getUserConfigurationString('ntfy_token') ?? '');
 		if ($token !== '') {

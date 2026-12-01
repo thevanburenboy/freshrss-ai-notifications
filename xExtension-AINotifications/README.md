@@ -6,9 +6,9 @@ Enable **Send qualifying articles to ntfy** in the extension settings, then ente
 
 Notifications are sent after classification for articles whose score meets the configured minimum relevance score. The default notification template is:
 ```text
-{source} - {title}
-
-{content}
+Title: {source} - {title}
+Body: {content}
+Feed icon: included by default; can be turned off in settings
 ```
 
 Templates support {source} / {feed_name}, {title}, {content} / {body}, {url} / {link}, {date}, {date_published}, {date_timestamp}, {author}, {feed_url}, {tags}, and {user}. Article content is converted from HTML to plain text, and the final notification is shortened to 4,000 bytes when needed.

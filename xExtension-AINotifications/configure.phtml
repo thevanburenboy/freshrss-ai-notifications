@@ -206,6 +206,20 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 	<div class="form-group">
+		<label class="group-name" for="ntfy_include_icon">Include feed icon</label>
+		<div class="group-controls">
+			<input type="checkbox" name="ntfy_include_icon" id="ntfy_include_icon" value="1" <?= ($this->getUserConfigurationBool('ntfy_include_icon') ?? true) ? 'checked' : '' ?> />
+			<p class="help">Pass the feed favicon to ntfy as the notification icon.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="ntfy_title_template">Notification title template</label>
+		<div class="group-controls">
+			<input type="text" name="ntfy_title_template" id="ntfy_title_template" class="w100" value="<?= $escape($this->getUserConfigurationString('ntfy_title_template') ?? '{source} - {title}') ?>" />
+			<p class="help">Default: {source} - {title}. Uses the same FreshRSS variables as the body template.</p>
+		</div>
+	</div>
+	<div class="form-group">
 		<label class="group-name" for="ntfy_template">Message template</label>
 		<div class="group-controls">
 			<textarea name="ntfy_template" id="ntfy_template" class="w100" rows="6"><?= $escape($this->getUserConfigurationString('ntfy_template') ?? "{content}") ?></textarea>
