@@ -11,6 +11,7 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 				id BIGSERIAL PRIMARY KEY,
 				feed_id INTEGER NOT NULL,
 				guid TEXT NOT NULL,
+				is_update BOOLEAN NOT NULL DEFAULT FALSE,
 				status VARCHAR(16) NOT NULL DEFAULT 'pending',
 				attempts INTEGER NOT NULL DEFAULT 0,
 				next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -77,6 +78,7 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 			END
 			WHERE feedback IN ('good_notification', 'wish_notified', 'bad_notification', 'glad_skipped')
 			SQL,
+			'ALTER TABLE `_ai_notifications_queue` ADD COLUMN IF NOT EXISTS is_update BOOLEAN NOT NULL DEFAULT FALSE',
 		];
 		foreach ($migrations as $statement) {
 			if ($this->pdo->exec($statement) === false) {
@@ -87,16 +89,27 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 		return true;
 	}
 
-	public function enqueue(int $feedId, string $guid): void {
+	public function enqueue(int $feedId, string $guid, bool $isUpdate = false): void {
 		$statement = $this->pdo->prepare(<<<'SQL'
-			INSERT INTO `_ai_notifications_queue` (feed_id, guid)
-			VALUES (:feed_id, :guid)
-			ON CONFLICT (feed_id, guid) DO NOTHING
+			INSERT INTO `_ai_notifications_queue` (feed_id, guid, is_update)
+			VALUES (:feed_id, :guid, :is_update)
+			ON CONFLICT (feed_id, guid) DO UPDATE SET
+				status = 'pending',
+				attempts = 0,
+				next_attempt_at = CURRENT_TIMESTAMP,
+				last_error = NULL,
+				is_update = TRUE,
+				updated_at = CURRENT_TIMESTAMP
+			WHERE EXCLUDED.is_update
 			SQL);
-		$statement->execute([':feed_id' => $feedId, ':guid' => $guid]);
+		$statement->execute([
+			':feed_id' => $feedId,
+			':guid' => $guid,
+			':is_update' => $isUpdate,
+		]);
 	}
 
-	/** @return list<array{id:int,feed_id:int,guid:string,attempts:int}> */
+	/** @return list<array{id:int,feed_id:int,guid:string,attempts:int,is_update:int}> */
 	public function claimBatch(int $limit): array {
 		$limit = max(1, min(100, $limit));
 		$this->pdo->exec(<<<'SQL'
@@ -120,7 +133,8 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 			SET status = 'processing', updated_at = CURRENT_TIMESTAMP
 			FROM picked
 			WHERE jobs.id = picked.id
-			RETURNING jobs.id, jobs.feed_id, jobs.guid, jobs.attempts
+			RETURNING jobs.id, jobs.feed_id, jobs.guid, jobs.attempts,
+				CASE WHEN jobs.is_update THEN 1 ELSE 0 END AS is_update
 			SQL);
 		$statement->bindValue(':limit', $limit, PDO::PARAM_INT);
 		$statement->execute();
@@ -131,7 +145,8 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 	public function complete(int $jobId): void {
 		$statement = $this->pdo->prepare(<<<'SQL'
 			UPDATE `_ai_notifications_queue`
-			SET status = 'done', last_error = NULL, updated_at = CURRENT_TIMESTAMP
+			SET status = 'done', last_error = NULL, is_update = FALSE,
+				updated_at = CURRENT_TIMESTAMP
 			WHERE id = :id
 			SQL);
 		$statement->execute([':id' => $jobId]);
@@ -170,10 +185,35 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 		Minz_Log::warning('AI Notifications job ' . $jobId . ' ' . ($failed ? 'failed permanently' : 'will retry') . ': ' . $error);
 	}
 
+	public static function contentHash(FreshRSS_Entry $entry): string {
+		return sha1($entry->title() . "\n" . strip_tags($entry->content()) . "\n" . $entry->link());
+	}
+
+	public function getResultContentHash(int $feedId, string $guid): ?string {
+		$statement = $this->pdo->prepare(<<<'SQL'
+			SELECT content_hash
+			FROM `_ai_notifications_results`
+			WHERE feed_id = :feed_id AND guid = :guid
+			SQL);
+		$statement->execute([':feed_id' => $feedId, ':guid' => $guid]);
+		$hash = $statement->fetchColumn();
+		return is_string($hash) ? rtrim($hash) : null;
+	}
+
+	public function getResultDecision(int $feedId, string $guid): ?string {
+		$statement = $this->pdo->prepare(<<<'SQL'
+			SELECT decision
+			FROM `_ai_notifications_results`
+			WHERE feed_id = :feed_id AND guid = :guid
+			SQL);
+		$statement->execute([':feed_id' => $feedId, ':guid' => $guid]);
+		$decision = $statement->fetchColumn();
+		return is_string($decision) ? $decision : null;
+	}
+
 	/** @param array{score:int,topics:list<string>,reason:string,interest_matches:list<string>,provider:string,model:string} $result */
 	public function saveResult(FreshRSS_Entry $entry, array $result, int $threshold): void {
-		$content = strip_tags($entry->content());
-		$contentHash = sha1($entry->title() . "\n" . $content . "\n" . $entry->link());
+		$contentHash = self::contentHash($entry);
 		$decision = $result['score'] >= $threshold ? 'notify' : 'skip';
 		$feedName = html_entity_decode($entry->feed()?->name() ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8');
 		$statement = $this->pdo->prepare(<<<'SQL'

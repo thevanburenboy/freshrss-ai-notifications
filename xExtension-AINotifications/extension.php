@@ -55,6 +55,7 @@ final class AINotificationsExtension extends Minz_Extension {
 		$this->ensureDefaults();
 		$this->schemaReady = $this->ensureSchema();
 		$this->registerHook(Minz_HookType::EntryBeforeAdd, $this->queueArticle(...), 10);
+		$this->registerHook(Minz_HookType::EntryBeforeUpdate, $this->queueUpdatedArticle(...), 10);
 		$this->registerHook(Minz_HookType::FreshrssUserMaintenance, $this->processQueue(...));
 		$this->registerHook(Minz_HookType::FeedsAfterActualize, $this->afterFeedsActualize(...));
 		Minz_View::appendScript($this->getFileUrl('feed-selection.js'));
@@ -66,7 +67,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$db = new AINotificationsDatabase();
 			$ok = $db->installSchema();
 			if ($ok) {
-				$this->setUserConfigurationValue('db_schema_version', 3);
+				$this->setUserConfigurationValue('db_schema_version', 4);
 			}
 			return $ok ? true : 'Could not create AI Notifications database tables. Check the FreshRSS log.';
 		} catch (Throwable $e) {
@@ -181,6 +182,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$timeout = max(5, min(180, Minz_Request::paramInt('timeout')));
 			$fallbackTimeout = max(5, min(180, Minz_Request::paramInt('fallback_timeout')));
 			$ntfyEnabled = Minz_Request::paramBoolean('ntfy_enabled');
+			$ntfyIgnoreUpdated = Minz_Request::paramBoolean('ntfy_ignore_updated');
 			$ntfyServerUrl = rtrim(trim(Minz_Request::paramString('ntfy_server_url', plaintext: true)), '/');
 			$ntfyServerUrl = $ntfyServerUrl !== '' ? $ntfyServerUrl : self::DEFAULT_NTFY_SERVER_URL;
 			$ntfyTopic = trim(Minz_Request::paramString('ntfy_topic', plaintext: true));
@@ -209,6 +211,7 @@ final class AINotificationsExtension extends Minz_Extension {
 				: 'bad';
 
 			$webhookEnabled = Minz_Request::paramBoolean('webhook_enabled');
+			$webhookIgnoreUpdated = Minz_Request::paramBoolean('webhook_ignore_updated');
 			$webhookUrl = trim(Minz_Request::paramString('webhook_url', plaintext: true));
 			$webhookSecret = trim(Minz_Request::paramString('webhook_secret', plaintext: true));
 
@@ -262,6 +265,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$this->setUserConfigurationValue('enable_tags', Minz_Request::paramBoolean('enable_tags'));
 			$this->setUserConfigurationValue('feed_selection_mode', Minz_Request::paramString('feed_selection_mode', plaintext: true) === 'include' ? 'include' : 'exclude');
 			$this->setUserConfigurationValue('ntfy_enabled', $ntfyEnabled);
+			$this->setUserConfigurationValue('ntfy_ignore_updated', $ntfyIgnoreUpdated);
 			$this->setUserConfigurationValue('ntfy_server_url', $ntfyServerUrl);
 			$this->setUserConfigurationValue('ntfy_topic', $ntfyTopic);
 			$this->setUserConfigurationValue('ntfy_token', $ntfyToken);
@@ -275,6 +279,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$this->setUserConfigurationValue('ntfy_right_button_enabled', $ntfyRightButtonEnabled);
 			$this->setUserConfigurationValue('ntfy_right_button_action', $ntfyRightButtonAction);
 			$this->setUserConfigurationValue('webhook_enabled', $webhookEnabled);
+			$this->setUserConfigurationValue('webhook_ignore_updated', $webhookIgnoreUpdated);
 			$this->setUserConfigurationValue('webhook_url', $webhookUrl);
 			$this->setUserConfigurationValue('webhook_secret', $webhookSecret);
 
@@ -426,13 +431,13 @@ final class AINotificationsExtension extends Minz_Extension {
 	}
 
 	private function ensureSchema(): bool {
-		if (($this->getUserConfigurationInt('db_schema_version') ?? 0) >= 3) {
+		if (($this->getUserConfigurationInt('db_schema_version') ?? 0) >= 4) {
 			return true;
 		}
 		try {
 			$ok = (new AINotificationsDatabase())->installSchema();
 			if ($ok) {
-				$this->setUserConfigurationValue('db_schema_version', 3);
+				$this->setUserConfigurationValue('db_schema_version', 4);
 			}
 			return $ok;
 		} catch (Throwable $e) {
@@ -454,6 +459,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			'enable_tags' => true, 'feed_selection_mode' => 'exclude',
 			'feed_selection' => '{"categories":{},"feeds":{}}',
 			'ntfy_enabled' => false, 'ntfy_server_url' => self::DEFAULT_NTFY_SERVER_URL,
+			'ntfy_ignore_updated' => false,
 			'ntfy_topic' => '', 'ntfy_token' => '', 'ntfy_template' => self::DEFAULT_NTFY_TEMPLATE,
 			'ntfy_include_icon' => true,
 			'ntfy_title_template' => self::DEFAULT_NTFY_TITLE_TEMPLATE,
@@ -465,6 +471,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			'ntfy_right_button_action' => 'bad',
 			'ntfy_feedback_secret' => bin2hex(random_bytes(32)),
 			'webhook_enabled' => false,
+			'webhook_ignore_updated' => true,
 			'webhook_url' => '',
 			'webhook_secret' => '',
 		];
@@ -576,6 +583,59 @@ final class AINotificationsExtension extends Minz_Extension {
 		return $entry;
 	}
 
+	/** Queue changed feed content only when a configured notification service wants updates. */
+	public function queueUpdatedArticle(FreshRSS_Entry $entry): FreshRSS_Entry {
+		if (!$this->schemaReady || !$this->isReadyForClassification() || !$this->isArticleRecentEnough($entry)) {
+			return $entry;
+		}
+
+		$feedId = $entry->feedId();
+		$guid = trim($entry->guid());
+		if ($feedId <= 0 || $guid === '') {
+			return $entry;
+		}
+
+		try {
+			$feed = FreshRSS_Factory::createFeedDao()->searchById($feedId);
+			if ($feed === null || !$this->shouldProcessFeed($feedId, $feed->categoryId())) {
+				return $entry;
+			}
+
+			$db = new AINotificationsDatabase();
+			$storedHash = $db->getResultContentHash($feedId, $guid);
+			$currentHash = AINotificationsDatabase::contentHash($entry);
+
+			if ($storedHash !== null && hash_equals($storedHash, $currentHash)) {
+				return $entry;
+			}
+
+			$isUpdate = $storedHash !== null;
+			if ($isUpdate && !$this->shouldReprocessUpdatedArticle()) {
+				return $entry;
+			}
+
+			$db->enqueue($feedId, $guid, $isUpdate);
+		} catch (Throwable $e) {
+			Minz_Log::warning('AI Notifications could not queue updated article: ' . $e->getMessage());
+		}
+
+		return $entry;
+	}
+
+	private function shouldReprocessUpdatedArticle(): bool {
+		$ntfyWantsUpdates =
+			($this->getUserConfigurationBool('ntfy_enabled') ?? false) &&
+			trim($this->getUserConfigurationString('ntfy_topic') ?? '') !== '' &&
+			!($this->getUserConfigurationBool('ntfy_ignore_updated') ?? false);
+
+		$webhookWantsUpdates =
+			($this->getUserConfigurationBool('webhook_enabled') ?? false) &&
+			trim($this->getUserConfigurationString('webhook_url') ?? '') !== '' &&
+			!($this->getUserConfigurationBool('webhook_ignore_updated') ?? true);
+
+		return $ntfyWantsUpdates || $webhookWantsUpdates;
+	}
+
 	/** Run once before refresh to recover old work and again after refresh for newly committed articles. */
 	public function afterFeedsActualize(array $feeds, int $nbNewArticles): void {
 		$this->processQueue();
@@ -603,6 +663,10 @@ final class AINotificationsExtension extends Minz_Extension {
 				foreach ($jobs as $job) {
 					try {
 						$feedId = (int)$job['feed_id'];
+						$isUpdate = (int)($job['is_update'] ?? 0) === 1;
+						$previousDecision = $isUpdate
+							? $db->getResultDecision($feedId, (string)$job['guid'])
+							: null;
 						$entry = $entryDao->searchByGuid($feedId, (string)$job['guid']);
 						if (!$entry instanceof FreshRSS_Entry) {
 							$db->retry((int)$job['id'], (int)$job['attempts'], 'Article is not yet present in the main FreshRSS entry table.');
@@ -635,9 +699,20 @@ final class AINotificationsExtension extends Minz_Extension {
 						$db->saveResult($entry, $result, $threshold);
 						$db->complete((int)$job['id']);
 
-						if ($result['score'] >= $threshold) {
-							(new AINotificationsNtfy($this))->send($entry);
-							(new AINotificationsWebhook($this))->send($entry, $result, $threshold);
+						$aboveThreshold = $result['score'] >= $threshold;
+						$ntfyIgnoresUpdates = $this->getUserConfigurationBool('ntfy_ignore_updated') ?? false;
+						$webhookIgnoresUpdates = $this->getUserConfigurationBool('webhook_ignore_updated') ?? true;
+
+						if (!$isUpdate || !$ntfyIgnoresUpdates) {
+							if ($aboveThreshold) {
+								(new AINotificationsNtfy($this))->send($entry);
+							} elseif ($isUpdate && $previousDecision === 'notify') {
+								(new AINotificationsNtfy($this))->delete($entry);
+							}
+						}
+
+						if ((!$isUpdate && $aboveThreshold) || ($isUpdate && !$webhookIgnoresUpdates)) {
+							(new AINotificationsWebhook($this))->send($entry, $result, $threshold, $isUpdate);
 						}
 					} catch (Throwable $e) {
 						$db->retry((int)$job['id'], (int)$job['attempts'], $e->getMessage());

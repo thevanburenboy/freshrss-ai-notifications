@@ -20,6 +20,60 @@ final class AINotificationsNtfy {
 		}
 	}
 
+	public function delete(FreshRSS_Entry $entry): void {
+		try {
+			if (!($this->extension->getUserConfigurationBool('ntfy_enabled') ?? false)) {
+				return;
+			}
+
+			$topic = trim($this->extension->getUserConfigurationString('ntfy_topic') ?? '');
+			if ($topic === '') {
+				return;
+			}
+
+			$serverUrl = rtrim(
+				trim($this->extension->getUserConfigurationString('ntfy_server_url') ?? self::DEFAULT_SERVER_URL),
+				'/'
+			);
+			$headers = ['Accept: application/json'];
+			$token = trim($this->extension->getUserConfigurationString('ntfy_token') ?? '');
+			if ($token !== '') {
+				$headers[] = 'Authorization: Bearer ' . $token;
+			}
+
+			$response = FreshRSS_http_Util::httpGet(
+				$serverUrl . '/' . rawurlencode($topic) . '/' . $this->sequenceId($entry),
+				null,
+				'json',
+				[],
+				[
+					CURLOPT_CUSTOMREQUEST => 'DELETE',
+					CURLOPT_HTTPHEADER => $headers,
+					CURLOPT_CONNECTTIMEOUT => 5,
+					CURLOPT_TIMEOUT => 10,
+				]
+			);
+
+			$status = is_numeric($response['status'] ?? null) ? (int)$response['status'] : 0;
+			if (($response['fail'] ?? true) || $status < 200 || $status >= 300) {
+				Minz_Log::warning('AI Notifications could not delete the outdated ntfy notification (HTTP ' . $status . ').');
+			}
+		} catch (Throwable) {
+			Minz_Log::warning('AI Notifications could not delete the outdated ntfy notification.');
+		}
+	}
+
+	private function sequenceId(FreshRSS_Entry $entry): string {
+		return substr(
+			hash(
+				'sha256',
+				(Minz_User::name() ?? '') . "\n" . $entry->feedId() . "\n" . $entry->guid()
+			),
+			0,
+			32
+		);
+	}
+
 	private function sendConfigured(FreshRSS_Entry $entry): void {
 		if (!($this->extension->getUserConfigurationBool('ntfy_enabled') ?? false)) {
 			return;
@@ -58,7 +112,7 @@ final class AINotificationsNtfy {
 		$notification = [
 			'server_url' => $serverUrl,
 			'topic' => $topic,
-			'sequence_id' => bin2hex(random_bytes(16)),
+			'sequence_id' => $this->sequenceId($entry),
 			'message' => $message,
 			'title' => mb_substr($notificationTitle, 0, 250),
 			'click' => $clickUrl,
