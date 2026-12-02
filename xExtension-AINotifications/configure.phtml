@@ -193,6 +193,13 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 	<div class="form-group">
+		<label class="group-name" for="ntfy_ignore_updated">Ignore updated articles</label>
+		<div class="group-controls">
+			<input type="checkbox" name="ntfy_ignore_updated" id="ntfy_ignore_updated" value="1" <?= ($this->getUserConfigurationBool('ntfy_ignore_updated') ?? false) ? 'checked' : '' ?> />
+			<p class="help">When off, a qualifying update replaces the existing ntfy notification. When on, updated articles are not reclassified for ntfy. Default: off.</p>
+		</div>
+	</div>
+	<div class="form-group">
 		<label class="group-name" for="ntfy_topic">ntfy topic</label>
 		<div class="group-controls">
 			<input type="text" name="ntfy_topic" id="ntfy_topic" class="w100" maxlength="64" placeholder="my-freshrss-topic" value="<?= $escape($this->getUserConfigurationString('ntfy_topic') ?? '') ?>" />
@@ -286,6 +293,13 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 			<div class="group-controls">
 				<input type="checkbox" name="webhook_enabled" id="webhook_enabled" value="1" <?= ($this->getUserConfigurationBool('webhook_enabled') ?? false) ? 'checked' : '' ?> />
 				<p class="help">Sends one JSON POST after an article reaches the relevance threshold. Webhook and ntfy can be enabled independently.</p>
+			</div>
+		</div>
+		<div class="form-group">
+			<label class="group-name" for="webhook_ignore_updated">Ignore updated articles</label>
+			<div class="group-controls">
+				<input type="checkbox" name="webhook_ignore_updated" id="webhook_ignore_updated" value="1" <?= ($this->getUserConfigurationBool('webhook_ignore_updated') ?? true) ? 'checked' : '' ?> />
+				<p class="help">When off, send an article.updated event with a stable article_key so your receiver can update its existing record. Configure the receiver to upsert by that key. Default: on.</p>
 			</div>
 		</div>
 		<div class="form-group">
