@@ -178,6 +178,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$avoid = trim(Minz_Request::paramString('avoid', plaintext: true));
 			$systemPrompt = trim(Minz_Request::paramString('system_prompt', plaintext: true));
 			$threshold = max(0, min(10, Minz_Request::paramInt('threshold')));
+			$ignoreAutoRead = Minz_Request::paramBoolean('ignore_auto_read');
 			$maxContentLength = max(500, min(30000, Minz_Request::paramInt('max_content_length')));
 			$maxArticleAgeHours = max(1, min(8760, Minz_Request::paramInt('max_article_age_hours')));
 			$feedbackMaxAgeDays = max(0, min(3650, Minz_Request::paramInt('feedback_max_age_days')));
@@ -262,6 +263,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$this->setUserConfigurationValue('system_prompt', $systemPrompt);
 			$this->setUserConfigurationValue('avoid', $avoid);
 			$this->setUserConfigurationValue('threshold', $threshold);
+			$this->setUserConfigurationValue('ignore_auto_read', $ignoreAutoRead);
 			$this->setUserConfigurationValue('max_content_length', $maxContentLength);
 			$this->setUserConfigurationValue('max_article_age_hours', $maxArticleAgeHours);
 			$this->setUserConfigurationValue('feedback_max_age_days', $feedbackMaxAgeDays);
@@ -456,7 +458,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			'fallback_enabled' => false, 'fallback_api_url' => '', 'fallback_api_key' => '',
 			'fallback_model' => '', 'fallback_timeout' => self::DEFAULT_TIMEOUT,
 			'primary_cooldown_until' => 0,
-			'interests' => '', 'avoid' => '', 'system_prompt' => '', 'threshold' => 8,
+			'interests' => '', 'avoid' => '', 'system_prompt' => '', 'threshold' => 8, 'ignore_auto_read' => true,
 			'max_content_length' => self::DEFAULT_MAX_CONTENT_LENGTH,
 			'max_article_age_hours' => self::DEFAULT_MAX_ARTICLE_AGE_HOURS,
 			'feedback_max_age_days' => self::DEFAULT_FEEDBACK_MAX_AGE_DAYS,
@@ -566,9 +568,19 @@ final class AINotificationsExtension extends Minz_Extension {
 		return $entry->date(true) > $cutoff;
 	}
 
+	private function shouldIgnoreAutoRead(FreshRSS_Entry $entry): bool {
+		return ($this->getUserConfigurationBool('ignore_auto_read') ?? true) &&
+			$entry->isRead() === true;
+	}
+
 	/** Queue only identifiers; AI calls are made after FreshRSS commits imported entries. */
 	public function queueArticle(FreshRSS_Entry $entry): FreshRSS_Entry {
-		if (!$this->schemaReady || !$this->isReadyForClassification() || !$this->isArticleRecentEnough($entry)) {
+		if (
+			!$this->schemaReady ||
+			!$this->isReadyForClassification() ||
+			!$this->isArticleRecentEnough($entry) ||
+			$this->shouldIgnoreAutoRead($entry)
+		) {
 			return $entry;
 		}
 		$feedId = $entry->feedId();
@@ -615,6 +627,9 @@ final class AINotificationsExtension extends Minz_Extension {
 			}
 
 			$isUpdate = $storedHash !== null;
+			if (!$isUpdate && $this->shouldIgnoreAutoRead($entry)) {
+				return $entry;
+			}
 			if ($isUpdate && !$this->shouldReprocessUpdatedArticle()) {
 				return $entry;
 			}
@@ -675,6 +690,14 @@ final class AINotificationsExtension extends Minz_Extension {
 						$entry = $entryDao->searchByGuid($feedId, (string)$job['guid']);
 						if (!$entry instanceof FreshRSS_Entry) {
 							$db->retry((int)$job['id'], (int)$job['attempts'], 'Article is not yet present in the main FreshRSS entry table.');
+							continue;
+						}
+
+						if (!$isUpdate && $this->shouldIgnoreAutoRead($entry)) {
+							$db->skip(
+								(int)$job['id'],
+								'Article is marked read in FreshRSS and AutoRead exclusion is enabled.'
+							);
 							continue;
 						}
 
