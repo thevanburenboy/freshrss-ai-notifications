@@ -49,6 +49,8 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 				guid TEXT NOT NULL,
 				entry_id VARCHAR(32) NULL,
 				feedback VARCHAR(32) NOT NULL,
+				score_at_feedback SMALLINT NULL,
+				decision_at_feedback VARCHAR(16) NULL,
 				created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 				UNIQUE (feed_id, guid)
 			)
@@ -69,6 +71,15 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 			'ALTER TABLE `_ai_notifications_results` ADD COLUMN IF NOT EXISTS entry_link TEXT NOT NULL DEFAULT \'\'',
 			'ALTER TABLE `_ai_notifications_results` ADD COLUMN IF NOT EXISTS feed_name TEXT NOT NULL DEFAULT \'\'',
 			'ALTER TABLE `_ai_notifications_results` ADD COLUMN IF NOT EXISTS provider VARCHAR(32) NOT NULL DEFAULT \'primary\'',
+			'ALTER TABLE `_ai_notifications_feedback` ADD COLUMN IF NOT EXISTS score_at_feedback SMALLINT NULL',
+			<<<'SQL'
+			UPDATE `_ai_notifications_feedback` AS f
+			SET score_at_feedback = COALESCE(f.score_at_feedback, r.score)
+			FROM `_ai_notifications_results` AS r
+			WHERE r.feed_id = f.feed_id
+				AND r.guid = f.guid
+				AND f.score_at_feedback IS NULL
+			SQL,
 			<<<'SQL'
 			UPDATE `_ai_notifications_feedback`
 			SET feedback = CASE
@@ -274,17 +285,72 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 		return is_array($rows) ? $rows : [];
 	}
 
+	/** @return list<array<string,mixed>> */
+	public function listRecentFeedback(int $maxAgeDays = 365, int $limit = 20): array {
+		$maxAgeDays = max(0, min(3650, $maxAgeDays));
+		$limit = max(1, min(20, $limit));
+
+		$ageFilter = $maxAgeDays > 0
+			? "AND f.created_at >= CURRENT_TIMESTAMP - INTERVAL '{$maxAgeDays} days'"
+			: '';
+
+		$sql = <<<SQL
+			SELECT f.feedback, f.score_at_feedback, f.decision_at_feedback,
+				f.created_at AS feedback_at, r.entry_title, r.feed_name, r.topics
+			FROM `_ai_notifications_feedback` f
+			JOIN `_ai_notifications_results` r
+				ON r.feed_id = f.feed_id AND r.guid = f.guid
+			WHERE f.feedback IN ('good', 'bad')
+				AND f.score_at_feedback IS NOT NULL
+				AND f.decision_at_feedback IN ('notify', 'skip')
+				{$ageFilter}
+			ORDER BY f.created_at DESC
+			LIMIT {$limit}
+			SQL;
+
+		$statement = $this->pdo->query($sql);
+		$rows = $statement === false ? false : $statement->fetchAll(PDO::FETCH_ASSOC);
+		return is_array($rows) ? $rows : [];
+	}
+
 	public function saveFeedback(int $feedId, string $guid, ?string $entryId, string $feedback): void {
 		$allowed = ['good', 'bad'];
 		if (!in_array($feedback, $allowed, true)) {
 			throw new InvalidArgumentException('Unsupported AI Notifications feedback value.');
 		}
+		if ($feedId <= 0 || $guid === '') {
+			throw new InvalidArgumentException('Invalid AI Notifications feedback target.');
+		}
+
+		$snapshotStatement = $this->pdo->prepare(<<<'SQL'
+			SELECT score, decision
+			FROM `_ai_notifications_results`
+			WHERE feed_id = :feed_id AND guid = :guid
+			SQL);
+		$snapshotStatement->execute([
+			':feed_id' => $feedId,
+			':guid' => $guid,
+		]);
+		$snapshot = $snapshotStatement->fetch(PDO::FETCH_ASSOC);
+
+		$scoreAtFeedback = is_array($snapshot) && is_numeric($snapshot['score'] ?? null)
+			? (int)$snapshot['score']
+			: null;
+		$decisionAtFeedback = is_array($snapshot) &&
+			in_array($snapshot['decision'] ?? null, ['notify', 'skip'], true)
+				? (string)$snapshot['decision']
+				: null;
+
 		$statement = $this->pdo->prepare(<<<'SQL'
-			INSERT INTO `_ai_notifications_feedback` (feed_id, guid, entry_id, feedback, created_at)
-			VALUES (:feed_id, :guid, :entry_id, :feedback, CURRENT_TIMESTAMP)
+			INSERT INTO `_ai_notifications_feedback`
+				(feed_id, guid, entry_id, feedback, score_at_feedback, decision_at_feedback, created_at)
+			VALUES
+				(:feed_id, :guid, :entry_id, :feedback, :score_at_feedback, :decision_at_feedback, CURRENT_TIMESTAMP)
 			ON CONFLICT (feed_id, guid) DO UPDATE SET
 				entry_id = EXCLUDED.entry_id,
 				feedback = EXCLUDED.feedback,
+				score_at_feedback = EXCLUDED.score_at_feedback,
+				decision_at_feedback = EXCLUDED.decision_at_feedback,
 				created_at = CURRENT_TIMESTAMP
 			SQL);
 		$statement->execute([
@@ -292,6 +358,8 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 			':guid' => $guid,
 			':entry_id' => $entryId,
 			':feedback' => $feedback,
+			':score_at_feedback' => $scoreAtFeedback,
+			':decision_at_feedback' => $decisionAtFeedback,
 		]);
 	}
 
