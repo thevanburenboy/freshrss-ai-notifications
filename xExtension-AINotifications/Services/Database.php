@@ -113,11 +113,15 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 				updated_at = CURRENT_TIMESTAMP
 			WHERE EXCLUDED.is_update
 			SQL);
-		$statement->execute([
-			':feed_id' => $feedId,
-			':guid' => $guid,
-			':is_update' => $isUpdate,
-		]);
+		$statement->bindValue(':feed_id', $feedId, PDO::PARAM_INT);
+		$statement->bindValue(':guid', $guid, PDO::PARAM_STR);
+		$statement->bindValue(':is_update', $isUpdate, PDO::PARAM_BOOL);
+
+		if (!$statement->execute()) {
+			throw new RuntimeException(
+				'AI Notifications queue insert failed: ' . json_encode($statement->errorInfo())
+			);
+		}
 	}
 
 	/** @return list<array{id:int,feed_id:int,guid:string,attempts:int,is_update:int}> */
