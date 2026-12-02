@@ -29,3 +29,9 @@ This is a fixed JSON layout. A receiver such as n8n can map its fields into its 
 
 ### Classification
 The extension uses an OpenAI-compatible chat completions API to score new articles against the saved interest profile and system prompt. An optional fallback provider can be configured to be used in event of a failure from the primary model. Classification results and user feedback are stored per FreshRSS user, while the database queue keeps model requests outside the feed import transaction.
+
+#### Feedback-guided scoring
+
+Feedback is included as a secondary signal in future classification requests. Each example includes the score out of 10 and the notify/skip decision recorded when the feedback was saved, so the model can interpret “More like this” and “Less like this” relative to its earlier score. Your current written interests and avoidances remain the primary preference source.
+
+By default, feedback is eligible for scoring for 365 days. Set the maximum age to `0` to keep it eligible indefinitely. Up to the 20 most recent eligible examples are included in each request. Expired feedback remains in the history but is no longer sent to the model. This does not fine-tune or permanently change the model.

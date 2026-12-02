@@ -14,6 +14,8 @@ final class AINotificationsExtension extends Minz_Extension {
 	private const DEFAULT_MAX_CONTENT_LENGTH = 6000;
 	private const DEFAULT_MAX_ARTICLE_AGE_HOURS = 24;
 	private const DEFAULT_BATCH_SIZE = 5;
+
+	private const DEFAULT_FEEDBACK_MAX_AGE_DAYS = 365;
 	private const TAG_PREFIX = 'AI: ';
 	private bool $processingQueue = false;
 	private bool $schemaReady = false;
@@ -67,7 +69,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$db = new AINotificationsDatabase();
 			$ok = $db->installSchema();
 			if ($ok) {
-				$this->setUserConfigurationValue('db_schema_version', 4);
+				$this->setUserConfigurationValue('db_schema_version', 5);
 			}
 			return $ok ? true : 'Could not create AI Notifications database tables. Check the FreshRSS log.';
 		} catch (Throwable $e) {
@@ -178,6 +180,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$threshold = max(0, min(10, Minz_Request::paramInt('threshold')));
 			$maxContentLength = max(500, min(30000, Minz_Request::paramInt('max_content_length')));
 			$maxArticleAgeHours = max(1, min(8760, Minz_Request::paramInt('max_article_age_hours')));
+			$feedbackMaxAgeDays = max(0, min(3650, Minz_Request::paramInt('feedback_max_age_days')));
 			$batchSize = max(1, min(20, Minz_Request::paramInt('batch_size')));
 			$timeout = max(5, min(180, Minz_Request::paramInt('timeout')));
 			$fallbackTimeout = max(5, min(180, Minz_Request::paramInt('fallback_timeout')));
@@ -261,6 +264,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$this->setUserConfigurationValue('threshold', $threshold);
 			$this->setUserConfigurationValue('max_content_length', $maxContentLength);
 			$this->setUserConfigurationValue('max_article_age_hours', $maxArticleAgeHours);
+			$this->setUserConfigurationValue('feedback_max_age_days', $feedbackMaxAgeDays);
 			$this->setUserConfigurationValue('batch_size', $batchSize);
 			$this->setUserConfigurationValue('enable_tags', Minz_Request::paramBoolean('enable_tags'));
 			$this->setUserConfigurationValue('feed_selection_mode', Minz_Request::paramString('feed_selection_mode', plaintext: true) === 'include' ? 'include' : 'exclude');
@@ -431,13 +435,13 @@ final class AINotificationsExtension extends Minz_Extension {
 	}
 
 	private function ensureSchema(): bool {
-		if (($this->getUserConfigurationInt('db_schema_version') ?? 0) >= 4) {
+		if (($this->getUserConfigurationInt('db_schema_version') ?? 0) >= 5) {
 			return true;
 		}
 		try {
 			$ok = (new AINotificationsDatabase())->installSchema();
 			if ($ok) {
-				$this->setUserConfigurationValue('db_schema_version', 4);
+				$this->setUserConfigurationValue('db_schema_version', 5);
 			}
 			return $ok;
 		} catch (Throwable $e) {
@@ -455,6 +459,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			'interests' => '', 'avoid' => '', 'system_prompt' => '', 'threshold' => 8,
 			'max_content_length' => self::DEFAULT_MAX_CONTENT_LENGTH,
 			'max_article_age_hours' => self::DEFAULT_MAX_ARTICLE_AGE_HOURS,
+			'feedback_max_age_days' => self::DEFAULT_FEEDBACK_MAX_AGE_DAYS,
 			'batch_size' => self::DEFAULT_BATCH_SIZE, 'timeout' => self::DEFAULT_TIMEOUT,
 			'enable_tags' => true, 'feed_selection_mode' => 'exclude',
 			'feed_selection' => '{"categories":{},"feeds":{}}',
