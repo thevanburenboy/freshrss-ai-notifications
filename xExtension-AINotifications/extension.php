@@ -842,6 +842,19 @@ final class AINotificationsExtension extends Minz_Extension {
 		}
 	}
 
+	public function getUnfinishedQueueCount(): ?int {
+		if (!$this->schemaReady) {
+			return null;
+		}
+
+		try {
+			return (new AINotificationsDatabase())->countUnfinishedQueueJobs();
+		} catch (Throwable $e) {
+			Minz_Log::warning('AI Notifications could not load queue count: ' . $e->getMessage());
+			return null;
+		}
+	}
+
 	/** @return list<array<string,mixed>> */
 	public function getRecentResults(): array {
 		if (!$this->schemaReady) {

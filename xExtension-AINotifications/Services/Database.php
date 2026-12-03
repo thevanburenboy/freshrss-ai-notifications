@@ -372,6 +372,20 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 		return is_array($rows) ? $rows : [];
 	}
 
+	public function countUnfinishedQueueJobs(): int {
+		$statement = $this->pdo->query(<<<'SQL'
+			SELECT COUNT(*)
+			FROM `_ai_notifications_queue`
+			WHERE status IN ('pending', 'processing')
+			SQL);
+
+		if ($statement === false) {
+			throw new RuntimeException('Could not count unfinished AI Notifications queue jobs.');
+		}
+
+		return (int)$statement->fetchColumn();
+	}
+
 	public function expireAgedJobs(int $cutoffTimestamp): int {
 		$cutoff = gmdate('Y-m-d\TH:i:s\Z', $cutoffTimestamp);
 		$statement = $this->pdo->prepare(<<<'SQL'

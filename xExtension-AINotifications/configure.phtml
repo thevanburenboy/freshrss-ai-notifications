@@ -7,6 +7,7 @@ $groups = $this->getFeedSelectionGroups();
 $rules = $this->getFeedSelectionRules();
 $selectionMode = $this->getUserConfigurationString('feed_selection_mode') ?? 'exclude';
 $selectionJson = json_encode($rules, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+$unfinishedQueueCount = $this->getUnfinishedQueueCount();
 $recentResults = $this->getRecentResults();
 $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()));
 ?>
@@ -397,7 +398,18 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 
 <section id="ai-classification-history">
 	<details class="box" style="margin: .6em 0; padding: .6em; border: 1px solid var(--border-color, #888); border-radius: 5px;">
-		<summary style="cursor:pointer;"><strong>Recent classifications and feedback</strong></summary>
+		<summary style="cursor:pointer;">
+			<strong>Recent classifications and feedback</strong>
+			<span class="help" style="margin-left:.5em;">
+				· Still to classify:
+				<?php if ($unfinishedQueueCount === null): ?>
+					unavailable
+				<?php else: ?>
+					<?= (int)$unfinishedQueueCount ?> article<?= $unfinishedQueueCount === 1 ? '' : 's' ?>
+				<?php endif; ?>
+			</span>
+		</summary>
+	<p class="help">The count includes queued and currently processing articles. Permanently failed, completed, and skipped jobs are excluded. Refresh this page to update the count.</p>
 	<p class="help">Feedback on selected and skipped articles guides future scoring as a secondary signal. Your written interests and avoidances remain the primary preference source.</p>
 	<?php if ($recentResults === []): ?>
 		<p class="help">No classified articles yet.</p>
