@@ -842,15 +842,43 @@ final class AINotificationsExtension extends Minz_Extension {
 		}
 	}
 
-	public function getUnfinishedQueueCount(): ?int {
+	/** @return list<array<string,mixed>>|null */
+	public function getUnfinishedQueueJobs(): ?array {
 		if (!$this->schemaReady) {
 			return null;
 		}
 
 		try {
-			return (new AINotificationsDatabase())->countUnfinishedQueueJobs();
+			$jobs = (new AINotificationsDatabase())->listUnfinishedQueueJobs();
+			$entryDao = FreshRSS_Factory::createEntryDao();
+			$feedDao = FreshRSS_Factory::createFeedDao();
+			$feedNames = [];
+
+			foreach ($jobs as &$job) {
+				$feedId = (int)$job['feed_id'];
+				$guid = (string)$job['guid'];
+				$entry = $entryDao->searchByGuid($feedId, $guid);
+
+				$job['title'] = $entry instanceof FreshRSS_Entry
+					? $entry->title()
+					: $guid;
+
+				if (empty($job['published_at']) && $entry instanceof FreshRSS_Entry) {
+					$job['published_at'] = gmdate('Y-m-d\TH:i:s\Z', $entry->date(true));
+				}
+
+				if (!array_key_exists($feedId, $feedNames)) {
+					$feed = $feedDao->searchById($feedId);
+					$feedNames[$feedId] = $feed === null ? 'Unknown feed' : $feed->name();
+				}
+
+				$job['feed_name'] = $feedNames[$feedId];
+			}
+			unset($job);
+
+			return $jobs;
 		} catch (Throwable $e) {
-			Minz_Log::warning('AI Notifications could not load queue count: ' . $e->getMessage());
+			Minz_Log::warning('AI Notifications could not load queue details: ' . $e->getMessage());
 			return null;
 		}
 	}
