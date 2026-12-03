@@ -37,7 +37,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<div class="form-group">
 		<label class="group-name" for="timeout">Primary request timeout (seconds)</label>
 		<div class="group-controls">
-			<input type="number" name="timeout" id="timeout" min="5" max="180" value="<?= $this->getUserConfigurationInt('timeout') ?? 45 ?>" />
+			<input type="number" name="timeout" id="timeout" min="5" max="360" value="<?= $this->getUserConfigurationInt('timeout') ?? 45 ?>" />
 		</div>
 	</div>
 
@@ -86,7 +86,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<div class="form-group">
 		<label class="group-name" for="fallback_timeout">Fallback request timeout (seconds)</label>
 		<div class="group-controls">
-			<input type="number" name="fallback_timeout" id="fallback_timeout" min="5" max="180" value="<?= $this->getUserConfigurationInt('fallback_timeout') ?? 45 ?>" />
+			<input type="number" name="fallback_timeout" id="fallback_timeout" min="5" max="360" value="<?= $this->getUserConfigurationInt('fallback_timeout') ?? 45 ?>" />
 		</div>
 	</div>
 
@@ -367,10 +367,17 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 	<div class="form-group">
-		<label class="group-name" for="batch_size">Articles per queue claim batch</label>
+		<label class="group-name" for="max_queue_size">Maximum pending articles</label>
+		<div class="group-controls">
+			<input type="number" name="max_queue_size" id="max_queue_size" min="1" max="1000" value="<?= $this->getUserConfigurationInt('max_queue_size') ?? 100 ?>" />
+			<p class="help">When the pending queue exceeds this limit, the oldest articles by publication date are marked skipped. In-progress and completed jobs are not counted.</p>
+		</div>
+	</div>
+	<div class="form-group">
+		<label class="group-name" for="batch_size">Maximum articles per FreshRSS run</label>
 		<div class="group-controls">
 			<input type="number" name="batch_size" id="batch_size" min="1" max="20" value="<?= $this->getUserConfigurationInt('batch_size') ?? 5 ?>" />
-			<p class="help">This is the size of each database claim, not a per-run limit. The worker keeps claiming batches and processing them until no immediately eligible jobs remain. Newly imported articles are processed by FreshRSS's post-refresh hook in the same actualizer run.</p>
+			<p class="help">The queue processes up to this many articles per FreshRSS run, across both maintenance and post-refresh passes. Remaining articles stay queued for a later run. Higher numbers mean more articles processed at once, but you may see notification spam as many notifications could come from the batch.</p>
 		</div>
 	</div>
 	<div class="form-group">

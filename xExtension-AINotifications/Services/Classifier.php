@@ -53,6 +53,14 @@ PROMPT;
 	public function __construct(private readonly AINotificationsExtension $extension) {
 	}
 
+	/** @var array{scope:string,failure_kind:string,status:int,retry_at:int,request_sent:bool,provider:string,model:string,host:string,message:string}|null */
+	private ?array $lastFailure = null;
+
+	/** @return array{scope:string,failure_kind:string,status:int,retry_at:int,request_sent:bool,provider:string,model:string,host:string,message:string}|null */
+	public function getLastFailure(): ?array {
+		return $this->lastFailure;
+	}
+
 	/**
 	 * @return array{score:int,topics:list<string>,reason:string,interest_matches:list<string>,provider:string,model:string}|null
 	 */
@@ -151,36 +159,119 @@ PROMPT;
 			"Published: " . (string)$entry->date() . "\n" .
 			"URL: " . $entry->link() . "\n" .
 			"Feed content:\n" . ($content !== '' ? $content : '[The feed did not supply article content.]');
-		$cooldownUntil = $this->extension->getUserConfigurationInt('primary_cooldown_until') ?? 0;
-		$primaryCoolingDown = $cooldownUntil > time() && $fallback['enabled'] && $fallback['url'] !== '';
+		$this->lastFailure = null;
 
-		if (!$primaryCoolingDown) {
-			$primaryResult = $this->requestProvider($primary, $systemPrompt, $userPrompt);
+		$cooldownUntil = $this->extension->getUserConfigurationInt('primary_cooldown_until') ?? 0;
+		$primaryCoolingDown = $cooldownUntil > time();
+		$failures = [];
+
+		if ($primaryCoolingDown) {
+			$failures[] = [
+				'classification' => null,
+				'status' => -429,
+				'failure_kind' => 'rate_limited',
+				'retry_at' => $cooldownUntil,
+				'request_sent' => false,
+				'provider' => 'primary',
+				'model' => $primary['model'],
+				'host' => (string)(parse_url($primary['url'], PHP_URL_HOST) ?: 'unknown'),
+				'message' => 'Primary provider cooldown is active.',
+			];
+		} else {
+			$primaryResult = $this->requestProvider($primary, 'primary', $systemPrompt, $userPrompt);
+
 			if ($primaryResult['classification'] !== null) {
 				$this->extension->setClassifierConfigValue('primary_cooldown_until', 0);
-				return $primaryResult['classification'] + ['provider' => 'primary', 'model' => $primary['model']];
+				$this->extension->setClassifierConfigValue('queue_pause_until', 0);
+				return $primaryResult['classification'] + [
+					'provider' => 'primary',
+					'model' => $primary['model'],
+				];
 			}
 
-			if ($fallback['enabled'] && $fallback['url'] !== '') {
-				$cooldown = $primaryResult['status'] === 429 ? 3600 : 900;
-				if (in_array($primaryResult['status'], [401, 403], true)) {
-					$cooldown = 3600;
-				}
-				$this->extension->setClassifierConfigValue('primary_cooldown_until', time() + $cooldown);
-				Minz_Log::warning('AI Notifications primary provider failed; falling back to ' . $fallback['model'] . '.');
+			$failures[] = $primaryResult;
+
+			$defaultCooldown = in_array(
+				$primaryResult['failure_kind'],
+				['authentication', 'invalid_endpoint'],
+				true
+			) ? 3600 : 900;
+
+			$this->extension->setClassifierConfigValue(
+				'primary_cooldown_until',
+				max((int)$primaryResult['retry_at'], time() + $defaultCooldown)
+			);
+
+			if ($fallback['enabled'] && $fallback['url'] !== '' && $primaryResult['request_sent']) {
+				Minz_Log::warning(sprintf(
+					'AI Notifications primary provider (%s on %s) failed: %s (HTTP %d); trying fallback %s.',
+					$primaryResult['model'],
+					$primaryResult['host'],
+					$primaryResult['failure_kind'],
+					$primaryResult['status'],
+					$fallback['model']
+				));
 			}
 		}
 
-		if (!$fallback['enabled'] || $fallback['url'] === '') {
+		if ($fallback['enabled'] && $fallback['url'] !== '') {
+			$fallbackResult = $this->requestProvider($fallback, 'fallback', $systemPrompt, $userPrompt);
+
+			if ($fallbackResult['classification'] !== null) {
+				$this->extension->setClassifierConfigValue('queue_pause_until', 0);
+				return $fallbackResult['classification'] + [
+					'provider' => 'fallback',
+					'model' => $fallback['model'],
+				];
+			}
+
+			$failures[] = $fallbackResult;
+		}
+
+		$this->lastFailure = $this->summarizeFailures($failures);
+		return null;
+	}
+
+	/** @param list<array<string,mixed>> $failures
+	 *  @return array{scope:string,failure_kind:string,status:int,retry_at:int,request_sent:bool,provider:string,model:string,host:string,message:string}|null
+	 */
+	private function summarizeFailures(array $failures): ?array {
+		if ($failures === []) {
 			return null;
 		}
 
-		$fallbackResult = $this->requestProvider($fallback, $systemPrompt, $userPrompt);
-		if ($fallbackResult['classification'] === null) {
-			return null;
+		$selected = $failures[0];
+		$retryAt = 0;
+		$requestSent = false;
+		$messages = [];
+
+		foreach ($failures as $failure) {
+			$candidateRetryAt = (int)($failure['retry_at'] ?? 0);
+			if ($candidateRetryAt >= $retryAt) {
+				$retryAt = $candidateRetryAt;
+				$selected = $failure;
+			}
+
+			$requestSent = $requestSent || (bool)($failure['request_sent'] ?? false);
+			$messages[] = sprintf(
+				'%s: %s (HTTP %d)',
+				(string)($failure['provider'] ?? 'provider'),
+				(string)($failure['failure_kind'] ?? 'provider_error'),
+				(int)($failure['status'] ?? 0)
+			);
 		}
 
-		return $fallbackResult['classification'] + ['provider' => 'fallback', 'model' => $fallback['model']];
+		return [
+			'scope' => 'provider',
+			'failure_kind' => (string)($selected['failure_kind'] ?? 'provider_error'),
+			'status' => (int)($selected['status'] ?? 0),
+			'retry_at' => $retryAt,
+			'request_sent' => $requestSent,
+			'provider' => (string)($selected['provider'] ?? 'unknown'),
+			'model' => (string)($selected['model'] ?? 'unknown'),
+			'host' => (string)($selected['host'] ?? 'unknown'),
+			'message' => implode('; ', $messages),
+		];
 	}
 
 	/**
@@ -189,12 +280,14 @@ PROMPT;
 	 * @param array{enabled:bool,url:string,key:string,model:string,timeout:int} $provider
 	 * @return array{success:bool,status:int}
 	 */
-	public function testProvider(array $provider): array {
+
+	public function testProvider(array $provider, string $providerName): array {
 		$result = $this->requestProvider(
 			$provider,
-			'You are testing an AI provider connection. Respond briefly and normally.',
-			'Reply with: AI Notifications connection successful.',
-			false
+			$providerName,
+			'You are testing an AI classifier. Return only valid JSON with exactly these fields: score (integer 0 through 10), topics (array), reason (string), interest_matches (array). Do not add markdown.',
+			'This is a test article about a local library closing for routine maintenance.',
+			true
 		);
 
 		return [
@@ -211,7 +304,7 @@ PROMPT;
 				'url' => $this->normalizeBaseUrl($this->extension->getUserConfigurationString('api_url') ?? ''),
 				'key' => trim($this->extension->getUserConfigurationString('api_key') ?? ''),
 				'model' => trim($this->extension->getUserConfigurationString('model') ?? '') ?: 'gpt-4o-mini',
-				'timeout' => max(5, min(180, $this->extension->getUserConfigurationInt('timeout') ?? 45)),
+				'timeout' => max(5, min(360, $this->extension->getUserConfigurationInt('timeout') ?? 45)),
 			];
 		}
 
@@ -220,7 +313,7 @@ PROMPT;
 			'url' => $this->normalizeBaseUrl($this->extension->getUserConfigurationString('fallback_api_url') ?? ''),
 			'key' => trim($this->extension->getUserConfigurationString('fallback_api_key') ?? ''),
 			'model' => trim($this->extension->getUserConfigurationString('fallback_model') ?? ''),
-			'timeout' => max(5, min(180, $this->extension->getUserConfigurationInt('fallback_timeout') ?? 45)),
+			'timeout' => max(5, min(360, $this->extension->getUserConfigurationInt('fallback_timeout') ?? 45)),
 		];
 	}
 
@@ -235,10 +328,12 @@ PROMPT;
 	 */
 	private function requestProvider(
 		array $provider,
+		string $providerName,
 		string $systemPrompt,
 		string $userPrompt,
 		bool $requireClassification = true
-	): array {		$request = json_encode([
+	): array {
+		$request = json_encode([
 			'model' => $provider['model'],
 			'messages' => [
 				['role' => 'system', 'content' => $systemPrompt],
@@ -246,16 +341,39 @@ PROMPT;
 			],
 			'temperature' => 0.2,
 		], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+
 		if (!is_string($request)) {
-			Minz_Log::warning('AI Notifications could not encode the classification request.');
-			return ['classification' => null, 'status' => 0];
+			return $this->providerFailure(
+				$provider,
+				$providerName,
+				0,
+				'local_error',
+				'Could not encode the request.',
+				false,
+				0
+			);
+		}
+
+		$requestUrl = $provider['url'] . '/chat/completions';
+		$host = (string)(parse_url($requestUrl, PHP_URL_HOST) ?: 'unknown');
+
+		$retryAt = $this->freshRssRetryAt($requestUrl);
+		if ($retryAt > time()) {
+			return $this->providerFailure(
+				$provider,
+				$providerName,
+				-429,
+				'rate_limited',
+				'FreshRSS Retry-After is active.',
+				false,
+				$retryAt
+			);
 		}
 
 		$headers = ['Content-Type: application/json', 'Accept: application/json'];
 		if ($provider['key'] !== '') {
 			$headers[] = 'Authorization: Bearer ' . $provider['key'];
 		}
-		$requestUrl = $provider['url'] . '/chat/completions';	
 
 		$response = FreshRSS_http_Util::httpGet($requestUrl, null, 'json', [], [
 			CURLOPT_POST => true,
@@ -266,25 +384,73 @@ PROMPT;
 		]);
 
 		$status = is_numeric($response['status'] ?? null) ? (int)$response['status'] : 0;
-		if (($response['fail'] ?? true) || !is_string($response['body'] ?? null) || $response['body'] === '') {
+		if (($response['fail'] ?? true) || !is_string($response['body'] ?? null)) {
 			$error = trim((string)($response['error'] ?? ''));
-			Minz_Log::warning('AI Notifications provider request failed (HTTP ' . $status . ')' . ($error !== '' ? ': ' . $error : ''));
-			return ['classification' => null, 'status' => $status];
+			$failureKind = match (true) {
+				in_array($status, [429, -429], true) => 'rate_limited',
+				$status === 0 || ($status >= 500 && $status <= 599) => 'unavailable',
+				in_array($status, [401, 403], true) => 'authentication',
+				$status === 404 => 'invalid_endpoint',
+				default => 'http_error',
+			};
+
+			$retryAt = in_array($status, [429, -429, 503], true)
+				? $this->freshRssRetryAt($requestUrl)
+				: 0;
+
+			if (in_array($status, [401, 403, 404], true)) {
+				$retryAt = max($retryAt, time() + 3600);
+			}
+
+			return $this->providerFailure(
+				$provider,
+				$providerName,
+				$status,
+				$failureKind,
+				$error !== '' ? mb_substr($error, 0, 300) : 'Provider request failed.',
+				$status !== -429,
+				$retryAt
+			);
+		}
+
+		if ($response['body'] === '') {
+			return $this->providerFailure(
+				$provider,
+				$providerName,
+				$status,
+				'invalid_response',
+				'Provider returned an empty response body.',
+				true,
+				0
+			);
 		}
 
 		$envelope = json_decode($response['body'], true);
 		$text = is_array($envelope) ? ($envelope['choices'][0]['message']['content'] ?? null) : null;
 		if (!is_string($text)) {
-			Minz_Log::warning('AI Notifications provider response did not contain choices[0].message.content.');
-			return ['classification' => null, 'status' => $status];
+			return $this->providerFailure(
+				$provider,
+				$providerName,
+				$status,
+				'invalid_response',
+				'Response did not contain choices[0].message.content.',
+				true,
+				0
+			);
 		}
 
-		// Connection tests only need a valid, non-empty assistant response.
 		if (!$requireClassification) {
 			$message = trim($text);
 			if ($message === '') {
-				Minz_Log::warning('AI Notifications provider returned an empty test response.');
-				return ['classification' => null, 'status' => $status];
+				return $this->providerFailure(
+					$provider,
+					$providerName,
+					$status,
+					'invalid_response',
+					'Provider returned an empty assistant response.',
+					true,
+					0
+				);
 			}
 
 			return [
@@ -295,13 +461,42 @@ PROMPT;
 					'interest_matches' => [],
 				],
 				'status' => $status,
+				'failure_kind' => '',
+				'retry_at' => 0,
+				'request_sent' => true,
+				'provider' => $providerName,
+				'model' => $provider['model'],
+				'host' => $host,
+				'message' => '',
 			];
 		}
-		$decoded = json_decode(trim($text), true);
 
-		if (!is_array($decoded) || !isset($decoded['score']) || !is_numeric($decoded['score'])) {
-			Minz_Log::warning('AI Notifications model returned invalid classification JSON.');
-			return ['classification' => null, 'status' => $status];
+		$decoded = json_decode(trim($text), true);
+		$expectedKeys = ['score', 'topics', 'reason', 'interest_matches'];
+		$actualKeys = is_array($decoded) ? array_keys($decoded) : [];
+		sort($expectedKeys);
+		sort($actualKeys);
+
+		if (
+			$actualKeys !== $expectedKeys ||
+			!is_int($decoded['score'] ?? null) ||
+			$decoded['score'] < 0 ||
+			$decoded['score'] > 10 ||
+			!is_array($decoded['topics'] ?? null) ||
+			!array_is_list($decoded['topics']) ||
+			!is_string($decoded['reason'] ?? null) ||
+			!is_array($decoded['interest_matches'] ?? null) ||
+			!array_is_list($decoded['interest_matches'])
+		) {
+			return $this->providerFailure(
+				$provider,
+				$providerName,
+				$status,
+				'invalid_response',
+				'Model returned invalid classification JSON.',
+				true,
+				0
+			);
 		}
 
 		$score = max(0, min(10, (int)round((float)$decoded['score'])));
@@ -321,6 +516,50 @@ PROMPT;
 				'interest_matches' => $matches,
 			],
 			'status' => $status,
+			'failure_kind' => '',
+			'retry_at' => 0,
+			'request_sent' => true,
+			'provider' => $providerName,
+			'model' => $provider['model'],
+			'host' => $host,
+			'message' => '',
+		];
+	}
+
+	private function freshRssRetryAt(string $url): int {
+		$curlOptions = FreshRSS_Context::systemConf()->curl_options;
+
+		if (method_exists(FreshRSS_http_Util::class, 'normalizeProxyOptions')) {
+			$curlOptions = FreshRSS_http_Util::normalizeProxyOptions($curlOptions);
+		}
+
+		$proxy = $curlOptions[CURLOPT_PROXY] ?? '';
+		if (!is_string($proxy)) {
+			$proxy = '';
+		}
+
+		return FreshRSS_http_Util::getRetryAfter($url, $proxy);
+	}
+
+	private function providerFailure(
+		array $provider,
+		string $providerName,
+		int $status,
+		string $failureKind,
+		string $message,
+		bool $requestSent,
+		int $retryAt
+	): array {
+		return [
+			'classification' => null,
+			'status' => $status,
+			'failure_kind' => $failureKind,
+			'retry_at' => $retryAt,
+			'request_sent' => $requestSent,
+			'provider' => $providerName,
+			'model' => $provider['model'],
+			'host' => (string)(parse_url($provider['url'], PHP_URL_HOST) ?: 'unknown'),
+			'message' => mb_substr($message, 0, 300),
 		];
 	}
 

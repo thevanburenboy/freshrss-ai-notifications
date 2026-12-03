@@ -12,6 +12,7 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 				feed_id INTEGER NOT NULL,
 				guid TEXT NOT NULL,
 				is_update BOOLEAN NOT NULL DEFAULT FALSE,
+				published_at TIMESTAMPTZ NULL,
 				status VARCHAR(16) NOT NULL DEFAULT 'pending',
 				attempts INTEGER NOT NULL DEFAULT 0,
 				next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -90,6 +91,7 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 			WHERE feedback IN ('good_notification', 'wish_notified', 'bad_notification', 'glad_skipped')
 			SQL,
 			'ALTER TABLE `_ai_notifications_queue` ADD COLUMN IF NOT EXISTS is_update BOOLEAN NOT NULL DEFAULT FALSE',
+			'ALTER TABLE `_ai_notifications_queue` ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ NULL',
 		];
 		foreach ($migrations as $statement) {
 			if ($this->pdo->exec($statement) === false) {
@@ -100,22 +102,28 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 		return true;
 	}
 
-	public function enqueue(int $feedId, string $guid, bool $isUpdate = false): void {
+	public function enqueue(int $feedId, string $guid, bool $isUpdate = false, ?int $publishedAt = null): void {
 		$statement = $this->pdo->prepare(<<<'SQL'
-			INSERT INTO `_ai_notifications_queue` (feed_id, guid, is_update)
-			VALUES (:feed_id, :guid, :is_update)
+			INSERT INTO `_ai_notifications_queue` AS queue_row (feed_id, guid, is_update, published_at)
+			VALUES (:feed_id, :guid, :is_update, :published_at)
 			ON CONFLICT (feed_id, guid) DO UPDATE SET
 				status = 'pending',
 				attempts = 0,
 				next_attempt_at = CURRENT_TIMESTAMP,
 				last_error = NULL,
 				is_update = TRUE,
+				published_at = COALESCE(EXCLUDED.published_at, queue_row.published_at),
 				updated_at = CURRENT_TIMESTAMP
 			WHERE EXCLUDED.is_update
 			SQL);
 		$statement->bindValue(':feed_id', $feedId, PDO::PARAM_INT);
 		$statement->bindValue(':guid', $guid, PDO::PARAM_STR);
 		$statement->bindValue(':is_update', $isUpdate, PDO::PARAM_BOOL);
+		$statement->bindValue(
+			':published_at',
+			$publishedAt === null ? null : gmdate('Y-m-d\TH:i:s\Z', $publishedAt),
+			$publishedAt === null ? PDO::PARAM_NULL : PDO::PARAM_STR
+		);
 
 		if (!$statement->execute()) {
 			throw new RuntimeException(
@@ -198,6 +206,53 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 			':id' => $jobId,
 		]);
 		Minz_Log::warning('AI Notifications job ' . $jobId . ' ' . ($failed ? 'failed permanently' : 'will retry') . ': ' . $error);
+	}
+
+	public function deferClaimedJobs(
+		array $jobIds,
+		?int $attemptedJobId,
+		int $retryAt,
+		string $reason
+	): int {
+		$jobIds = array_values(array_unique(array_filter(
+			array_map('intval', $jobIds),
+			static fn(int $id): bool => $id > 0
+		)));
+
+		if ($jobIds === []) {
+			return 0;
+		}
+
+		$placeholders = [];
+		$params = [
+			':attempted_job_id' => $attemptedJobId,
+			':next_attempt_at' => date(DATE_ATOM, $retryAt),
+			':last_error' => mb_substr($reason, 0, 1000),
+		];
+
+		foreach ($jobIds as $index => $jobId) {
+			$placeholder = ':job_' . $index;
+			$placeholders[] = $placeholder;
+			$params[$placeholder] = $jobId;
+		}
+
+		$inClause = implode(', ', $placeholders);
+		$statement = $this->pdo->prepare(<<<SQL
+			UPDATE `_ai_notifications_queue`
+			SET status = 'pending',
+				attempts = attempts + CASE
+					WHEN id = :attempted_job_id THEN 1
+					ELSE 0
+				END,
+				next_attempt_at = :next_attempt_at,
+				last_error = :last_error,
+				updated_at = CURRENT_TIMESTAMP
+			WHERE status = 'processing'
+				AND id IN ({$inClause})
+			SQL);
+		$statement->execute($params);
+
+		return $statement->rowCount();
 	}
 
 	public static function contentHash(FreshRSS_Entry $entry): string {
@@ -315,6 +370,49 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 		$statement = $this->pdo->query($sql);
 		$rows = $statement === false ? false : $statement->fetchAll(PDO::FETCH_ASSOC);
 		return is_array($rows) ? $rows : [];
+	}
+
+	public function expireAgedJobs(int $cutoffTimestamp): int {
+		$cutoff = gmdate('Y-m-d\TH:i:s\Z', $cutoffTimestamp);
+		$statement = $this->pdo->prepare(<<<'SQL'
+			UPDATE `_ai_notifications_queue`
+			SET status = 'skipped',
+				last_error = 'Article exceeded the configured maximum age while waiting in the queue.',
+				updated_at = CURRENT_TIMESTAMP
+			WHERE status IN ('pending', 'failed')
+				AND published_at IS NOT NULL
+				AND published_at <= :cutoff
+			SQL);
+		$statement->execute([':cutoff' => $cutoff]);
+		return $statement->rowCount();
+	}
+
+	public function trimPendingQueue(int $maxQueueSize): int {
+		$maxQueueSize = max(1, min(1000, $maxQueueSize));
+
+		$statement = $this->pdo->prepare(<<<'SQL'
+			WITH ranked AS (
+				SELECT id,
+					ROW_NUMBER() OVER (
+						ORDER BY COALESCE(published_at, created_at) DESC, id DESC
+					) AS queue_rank
+				FROM `_ai_notifications_queue`
+				WHERE status = 'pending'
+			)
+			UPDATE `_ai_notifications_queue` AS jobs
+			SET status = 'skipped',
+				last_error = 'Article dropped because the pending queue exceeded its configured maximum size.',
+				updated_at = CURRENT_TIMESTAMP
+			FROM ranked
+			WHERE jobs.id = ranked.id
+				AND ranked.queue_rank > :max_queue_size
+				AND jobs.status = 'pending'
+			SQL);
+
+		$statement->bindValue(':max_queue_size', $maxQueueSize, PDO::PARAM_INT);
+		$statement->execute();
+
+		return $statement->rowCount();
 	}
 
 	public function saveFeedback(int $feedId, string $guid, ?string $entryId, string $feedback): void {
