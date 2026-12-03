@@ -185,8 +185,8 @@ final class AINotificationsExtension extends Minz_Extension {
 			$feedbackMaxAgeDays = max(0, min(3650, Minz_Request::paramInt('feedback_max_age_days')));
 			$batchSize = max(1, min(20, Minz_Request::paramInt('batch_size')));
 			$maxQueueSize = max(1, min(1000, Minz_Request::paramInt('max_queue_size')));
-			$timeout = max(5, min(240, Minz_Request::paramInt('timeout')));
-			$fallbackTimeout = max(5, min(240, Minz_Request::paramInt('fallback_timeout')));
+			$timeout = max(5, min(360, Minz_Request::paramInt('timeout')));
+			$fallbackTimeout = max(5, min(360, Minz_Request::paramInt('fallback_timeout')));
 			$ntfyEnabled = Minz_Request::paramBoolean('ntfy_enabled');
 			$ntfyIgnoreUpdated = Minz_Request::paramBoolean('ntfy_ignore_updated');
 			$ntfyServerUrl = rtrim(trim(Minz_Request::paramString('ntfy_server_url', plaintext: true)), '/');
@@ -324,7 +324,7 @@ final class AINotificationsExtension extends Minz_Extension {
 		);
 		$key = trim(Minz_Request::paramString($keyField, plaintext: true));
 		$model = trim(Minz_Request::paramString($modelField, plaintext: true));
-		$timeout = max(5, min(240, Minz_Request::paramInt($timeoutField)));
+		$timeout = max(5, min(360, Minz_Request::paramInt($timeoutField)));
 
 		if ($model === '' && !$isFallback) {
 			$model = self::DEFAULT_MODEL;

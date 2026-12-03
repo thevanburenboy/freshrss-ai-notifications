@@ -304,7 +304,7 @@ PROMPT;
 				'url' => $this->normalizeBaseUrl($this->extension->getUserConfigurationString('api_url') ?? ''),
 				'key' => trim($this->extension->getUserConfigurationString('api_key') ?? ''),
 				'model' => trim($this->extension->getUserConfigurationString('model') ?? '') ?: 'gpt-4o-mini',
-				'timeout' => max(5, min(180, $this->extension->getUserConfigurationInt('timeout') ?? 45)),
+				'timeout' => max(5, min(360, $this->extension->getUserConfigurationInt('timeout') ?? 45)),
 			];
 		}
 
@@ -313,7 +313,7 @@ PROMPT;
 			'url' => $this->normalizeBaseUrl($this->extension->getUserConfigurationString('fallback_api_url') ?? ''),
 			'key' => trim($this->extension->getUserConfigurationString('fallback_api_key') ?? ''),
 			'model' => trim($this->extension->getUserConfigurationString('fallback_model') ?? ''),
-			'timeout' => max(5, min(180, $this->extension->getUserConfigurationInt('fallback_timeout') ?? 45)),
+			'timeout' => max(5, min(360, $this->extension->getUserConfigurationInt('fallback_timeout') ?? 45)),
 		];
 	}
 
