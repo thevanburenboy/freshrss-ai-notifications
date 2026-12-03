@@ -14,10 +14,11 @@ final class AINotificationsExtension extends Minz_Extension {
 	private const DEFAULT_MAX_CONTENT_LENGTH = 6000;
 	private const DEFAULT_MAX_ARTICLE_AGE_HOURS = 24;
 	private const DEFAULT_BATCH_SIZE = 5;
-
+	private const DEFAULT_MAX_QUEUE_SIZE = 100;
 	private const DEFAULT_FEEDBACK_MAX_AGE_DAYS = 365;
 	private const TAG_PREFIX = 'AI: ';
 	private bool $processingQueue = false;
+	private static int $jobsClaimedThisRequest = 0;
 	private bool $schemaReady = false;
 	private const DEFAULT_NTFY_SERVER_URL = 'https://ntfy.sh';
 	private const DEFAULT_NTFY_TITLE_TEMPLATE = '{source} - {title}';
@@ -69,7 +70,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$db = new AINotificationsDatabase();
 			$ok = $db->installSchema();
 			if ($ok) {
-				$this->setUserConfigurationValue('db_schema_version', 5);
+				$this->setUserConfigurationValue('db_schema_version', 6);
 			}
 			return $ok ? true : 'Could not create AI Notifications database tables. Check the FreshRSS log.';
 		} catch (Throwable $e) {
@@ -183,6 +184,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$maxArticleAgeHours = max(1, min(8760, Minz_Request::paramInt('max_article_age_hours')));
 			$feedbackMaxAgeDays = max(0, min(3650, Minz_Request::paramInt('feedback_max_age_days')));
 			$batchSize = max(1, min(20, Minz_Request::paramInt('batch_size')));
+			$maxQueueSize = max(1, min(1000, Minz_Request::paramInt('max_queue_size')));
 			$timeout = max(5, min(180, Minz_Request::paramInt('timeout')));
 			$fallbackTimeout = max(5, min(180, Minz_Request::paramInt('fallback_timeout')));
 			$ntfyEnabled = Minz_Request::paramBoolean('ntfy_enabled');
@@ -268,6 +270,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$this->setUserConfigurationValue('max_article_age_hours', $maxArticleAgeHours);
 			$this->setUserConfigurationValue('feedback_max_age_days', $feedbackMaxAgeDays);
 			$this->setUserConfigurationValue('batch_size', $batchSize);
+			$this->setUserConfigurationValue('max_queue_size', $maxQueueSize);
 			$this->setUserConfigurationValue('enable_tags', Minz_Request::paramBoolean('enable_tags'));
 			$this->setUserConfigurationValue('feed_selection_mode', Minz_Request::paramString('feed_selection_mode', plaintext: true) === 'include' ? 'include' : 'exclude');
 			$this->setUserConfigurationValue('ntfy_enabled', $ntfyEnabled);
@@ -288,6 +291,8 @@ final class AINotificationsExtension extends Minz_Extension {
 			$this->setUserConfigurationValue('webhook_ignore_updated', $webhookIgnoreUpdated);
 			$this->setUserConfigurationValue('webhook_url', $webhookUrl);
 			$this->setUserConfigurationValue('webhook_secret', $webhookSecret);
+			$this->setUserConfigurationValue('primary_cooldown_until', 0);
+			$this->setUserConfigurationValue('queue_pause_until', 0);
 
 			$selectionJson = Minz_Request::paramString('feed_selection_json', plaintext: true);
 			$selection = json_decode($selectionJson, true);
@@ -352,7 +357,7 @@ final class AINotificationsExtension extends Minz_Extension {
 		];
 
 		try {
-			$result = (new AINotificationsClassifier($this))->testProvider($provider);
+			$result = (new AINotificationsClassifier($this))->testProvider($provider, $which);
 		} catch (Throwable $e) {
 			Minz_Log::warning(
 				'AI Notifications ' . strtolower($label) . ' provider test failed: ' . $e->getMessage()
@@ -437,13 +442,13 @@ final class AINotificationsExtension extends Minz_Extension {
 	}
 
 	private function ensureSchema(): bool {
-		if (($this->getUserConfigurationInt('db_schema_version') ?? 0) >= 5) {
+		if (($this->getUserConfigurationInt('db_schema_version') ?? 0) >= 6) {
 			return true;
 		}
 		try {
 			$ok = (new AINotificationsDatabase())->installSchema();
 			if ($ok) {
-				$this->setUserConfigurationValue('db_schema_version', 5);
+				$this->setUserConfigurationValue('db_schema_version', 6);
 			}
 			return $ok;
 		} catch (Throwable $e) {
@@ -458,11 +463,13 @@ final class AINotificationsExtension extends Minz_Extension {
 			'fallback_enabled' => false, 'fallback_api_url' => '', 'fallback_api_key' => '',
 			'fallback_model' => '', 'fallback_timeout' => self::DEFAULT_TIMEOUT,
 			'primary_cooldown_until' => 0,
+			'queue_pause_until' => 0,
 			'interests' => '', 'avoid' => '', 'system_prompt' => '', 'threshold' => 8, 'ignore_auto_read' => true,
 			'max_content_length' => self::DEFAULT_MAX_CONTENT_LENGTH,
 			'max_article_age_hours' => self::DEFAULT_MAX_ARTICLE_AGE_HOURS,
 			'feedback_max_age_days' => self::DEFAULT_FEEDBACK_MAX_AGE_DAYS,
 			'batch_size' => self::DEFAULT_BATCH_SIZE, 'timeout' => self::DEFAULT_TIMEOUT,
+			'max_queue_size' => self::DEFAULT_MAX_QUEUE_SIZE,
 			'enable_tags' => true, 'feed_selection_mode' => 'exclude',
 			'feed_selection' => '{"categories":{},"feeds":{}}',
 			'ntfy_enabled' => false, 'ntfy_server_url' => self::DEFAULT_NTFY_SERVER_URL,
@@ -593,7 +600,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			if ($feed === null || !$this->shouldProcessFeed($feedId, $feed->categoryId())) {
 				return $entry;
 			}
-			(new AINotificationsDatabase())->enqueue($feedId, $guid);
+			(new AINotificationsDatabase())->enqueue($feedId, $guid, false, $entry->date(true));
 		} catch (Throwable $e) {
 			Minz_Log::warning('AI Notifications could not queue article: ' . $e->getMessage());
 		}
@@ -634,7 +641,7 @@ final class AINotificationsExtension extends Minz_Extension {
 				return $entry;
 			}
 
-			$db->enqueue($feedId, $guid, $isUpdate);
+			$db->enqueue($feedId, $guid, $isUpdate, $entry->date(true));
 		} catch (Throwable $e) {
 			Minz_Log::warning('AI Notifications could not queue updated article: ' . $e->getMessage());
 		}
@@ -661,26 +668,70 @@ final class AINotificationsExtension extends Minz_Extension {
 		$this->processQueue();
 	}
 
-	/** Drain all currently eligible batches; batch_size controls claim size, not work per cron run. */
+	/** Process one claimed batch within the per-request article budget. */
 	public function processQueue(): void {
-		if ($this->processingQueue || !$this->schemaReady || !$this->isReadyForClassification()) {
+		if ($this->processingQueue || !$this->schemaReady) {
 			return;
 		}
 		$this->processingQueue = true;
 		try {
 			$db = new AINotificationsDatabase();
-			$batchSize = max(1, min(20, $this->getUserConfigurationInt('batch_size') ?? self::DEFAULT_BATCH_SIZE));
+			$maxAgeHours = max(
+				1,
+				min(
+					8760,
+					$this->getUserConfigurationInt('max_article_age_hours') ?? self::DEFAULT_MAX_ARTICLE_AGE_HOURS
+				)
+			);
+			$db->expireAgedJobs(time() - ($maxAgeHours * 3600));
+
+			$maxQueueSize = max(
+				1,
+				min(
+					1000,
+					$this->getUserConfigurationInt('max_queue_size') ?? self::DEFAULT_MAX_QUEUE_SIZE
+				)
+			);
+			$trimmedJobs = $db->trimPendingQueue($maxQueueSize);
+			if ($trimmedJobs > 0) {
+				Minz_Log::warning(sprintf(
+					'AI Notifications queue cap skipped %d oldest pending jobs; maximum is %d.',
+					$trimmedJobs,
+					$maxQueueSize
+				));
+			}
+
+			$queuePauseUntil = $this->getUserConfigurationInt('queue_pause_until') ?? 0;
+			if ($queuePauseUntil > time()) {
+				return;
+			}
+			if ($queuePauseUntil !== 0) {
+				$this->setUserConfigurationValue('queue_pause_until', 0);
+			}
+
+			if (!$this->isReadyForClassification()) {
+				return;
+			}
+
+			$maxJobsPerRun = max(
+				1,
+				min(20, $this->getUserConfigurationInt('batch_size') ?? self::DEFAULT_BATCH_SIZE)
+			);
+			$remainingJobs = $maxJobsPerRun - self::$jobsClaimedThisRequest;
+			if ($remainingJobs <= 0) {
+				return;
+			}
 			$entryDao = FreshRSS_Factory::createEntryDao();
 			$feedDao = FreshRSS_Factory::createFeedDao();
 			$classifier = new AINotificationsClassifier($this);
 
-			while (true) {
-				$jobs = $db->claimBatch($batchSize);
+				$jobs = $db->claimBatch($remainingJobs);
 				if ($jobs === []) {
-					break;
+					return;
 				}
+				self::$jobsClaimedThisRequest += count($jobs);
 
-				foreach ($jobs as $job) {
+				foreach ($jobs as $jobIndex => $job) {
 					try {
 						$feedId = (int)$job['feed_id'];
 						$isUpdate = (int)($job['is_update'] ?? 0) === 1;
@@ -713,7 +764,43 @@ final class AINotificationsExtension extends Minz_Extension {
 
 						$result = $classifier->classify($entry);
 						if ($result === null) {
-							$db->retry((int)$job['id'], (int)$job['attempts'], 'Both configured AI providers failed or returned an invalid classification.');
+							$failure = $classifier->getLastFailure();
+
+							if ($failure !== null) {
+								$attemptNumber = (int)$job['attempts'] + ($failure['request_sent'] ? 1 : 0);
+								$delaySeconds = min(3600, 60 * (2 ** min(max($attemptNumber - 1, 0), 5)));
+								$jitterSeconds = random_int(0, max(1, intdiv($delaySeconds, 5)));
+								$backoffUntil = time() + $delaySeconds + $jitterSeconds;
+								$retryAt = max((int)$failure['retry_at'], $backoffUntil);
+
+								$remainingJobIds = array_map(
+									static fn(array $remainingJob): int => (int)$remainingJob['id'],
+									array_slice($jobs, $jobIndex)
+								);
+
+								$this->setUserConfigurationValue('queue_pause_until', $retryAt);
+								$db->deferClaimedJobs(
+									$remainingJobIds,
+									$failure['request_sent'] ? (int)$job['id'] : null,
+									$retryAt,
+									$failure['message']
+								);
+
+								Minz_Log::warning(sprintf(
+									'AI Notifications %s provider (%s on %s) failed (%s, HTTP %d); deferred %d jobs until %s.',
+									$failure['provider'],
+									$failure['model'],
+									$failure['host'],
+									$failure['failure_kind'],
+									$failure['status'],
+									count($remainingJobIds),
+									date(DATE_ATOM, $retryAt)
+								));
+
+								break;
+							}
+
+							$db->retry((int)$job['id'], (int)$job['attempts'], 'Classifier could not produce a classification.');
 							continue;
 						}
 
@@ -748,8 +835,7 @@ final class AINotificationsExtension extends Minz_Extension {
 				}
 			}
 
-			// Continue claiming batches until no due jobs remain. Failed jobs have a future retry time.
-		} catch (Throwable $e) {
+		  catch (Throwable $e) {
 			Minz_Log::error('AI Notifications queue worker failed: ' . $e->getMessage());
 		} finally {
 			$this->processingQueue = false;
