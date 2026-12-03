@@ -104,7 +104,7 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 
 	public function enqueue(int $feedId, string $guid, bool $isUpdate = false, ?int $publishedAt = null): void {
 		$statement = $this->pdo->prepare(<<<'SQL'
-			INSERT INTO `_ai_notifications_queue` (feed_id, guid, is_update, published_at)
+			INSERT INTO `_ai_notifications_queue` AS queue_row (feed_id, guid, is_update, published_at)
 			VALUES (:feed_id, :guid, :is_update, :published_at)
 			ON CONFLICT (feed_id, guid) DO UPDATE SET
 				status = 'pending',
@@ -112,7 +112,7 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 				next_attempt_at = CURRENT_TIMESTAMP,
 				last_error = NULL,
 				is_update = TRUE,
-				published_at = COALESCE(EXCLUDED.published_at, published_at),
+				published_at = COALESCE(EXCLUDED.published_at, queue_row.published_at),
 				updated_at = CURRENT_TIMESTAMP
 			WHERE EXCLUDED.is_update
 			SQL);

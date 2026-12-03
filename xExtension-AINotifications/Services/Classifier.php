@@ -527,12 +527,16 @@ PROMPT;
 	}
 
 	private function freshRssRetryAt(string $url): int {
-		$proxyOptions = FreshRSS_http_Util::normalizeProxyOptions(
-			FreshRSS_Context::systemConf()->curl_options
-		);
-		$proxy = is_string($proxyOptions[CURLOPT_PROXY] ?? null)
-			? $proxyOptions[CURLOPT_PROXY]
-			: '';
+		$curlOptions = FreshRSS_Context::systemConf()->curl_options;
+
+		if (method_exists(FreshRSS_http_Util::class, 'normalizeProxyOptions')) {
+			$curlOptions = FreshRSS_http_Util::normalizeProxyOptions($curlOptions);
+		}
+
+		$proxy = $curlOptions[CURLOPT_PROXY] ?? '';
+		if (!is_string($proxy)) {
+			$proxy = '';
+		}
 
 		return FreshRSS_http_Util::getRetryAfter($url, $proxy);
 	}
