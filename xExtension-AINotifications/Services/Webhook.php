@@ -33,6 +33,9 @@ final class AINotificationsWebhook {
 
 		// Keep FreshRSS's familiar GReader-style article fields at the JSON root.
 		$payload = $entry->toGReader();
+		if (isset($payload['title']) && is_string($payload['title'])) {
+			$payload['title'] = html_entity_decode($payload['title'], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+		}
 		$payload['ai_notifications'] = [
 			'event' => $isUpdate ? 'article.updated' : 'article.publishable',
 			'publishable' => $classification['score'] >= $threshold,

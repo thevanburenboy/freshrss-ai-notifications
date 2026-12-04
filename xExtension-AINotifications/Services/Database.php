@@ -589,18 +589,22 @@ private function decodeSetting(string $value): mixed {
 		return is_array($rows) ? $rows : [];
 	}
 
-	public function countUnfinishedQueueJobs(): int {
-		$statement = $this->pdo->query(<<<'SQL'
-			SELECT COUNT(*)
+	/** @return list<array<string,mixed>> */
+	public function listUnfinishedQueueJobs(): array {
+		$sql = <<<'SQL'
+			SELECT id, feed_id, guid, published_at, created_at AS received_at
 			FROM `_ai_notifications_queue`
 			WHERE status IN ('pending', 'processing')
-			SQL);
+			ORDER BY COALESCE(published_at, created_at) ASC, created_at ASC, id ASC
+			SQL;
 
+		$statement = $this->pdo->query($sql);
 		if ($statement === false) {
-			throw new RuntimeException('Could not count unfinished AI Notifications queue jobs.');
+			throw new RuntimeException('Could not load unfinished AI Notifications queue jobs.');
 		}
 
-		return (int)$statement->fetchColumn();
+		$rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+		return is_array($rows) ? $rows : [];
 	}
 
 	public function expireAgedJobs(int $cutoffTimestamp): int {
