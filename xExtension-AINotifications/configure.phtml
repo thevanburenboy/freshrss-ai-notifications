@@ -5,7 +5,7 @@ declare(strict_types=1);
 $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $groups = $this->getFeedSelectionGroups();
 $rules = $this->getFeedSelectionRules();
-$selectionMode = $this->getUserConfigurationString('feed_selection_mode') ?? 'exclude';
+$selectionMode = $this->getSettingString('feed_selection_mode') ?? 'exclude';
 $selectionJson = json_encode($rules, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 $unfinishedQueueCount = $this->getUnfinishedQueueCount();
 $recentResults = $this->getRecentResults();
@@ -13,32 +13,33 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 ?>
 <form action="<?= $configureUrl ?>" method="post" id="ai-notifications-settings">
 	<input type="hidden" name="_csrf" value="<?= FreshRSS_Auth::csrfToken() ?>" />
+	<input type="hidden" name="settings_revision" value="<?= $this->getSettingsRevision() ?>" />
 
 	<details class="box" style="margin: .6em 0; padding: .6em; border: 1px solid var(--border-color, #888); border-radius: 5px;">
 		<summary style="cursor:pointer;"><strong>Primary AI provider</strong></summary>
 	<div class="form-group">
 		<label class="group-name" for="api_url">OpenAI-compatible API base URL</label>
 		<div class="group-controls">
-			<input type="url" name="api_url" id="api_url" class="w100" placeholder="https://openrouter.ai/api/v1" value="<?= $escape($this->getUserConfigurationString('api_url') ?? '') ?>" />
+			<input type="url" name="api_url" id="api_url" class="w100" placeholder="https://openrouter.ai/api/v1" value="<?= $escape($this->getSettingString('api_url') ?? '') ?>" />
 			<p class="help">Enter the API base URL, not the /chat/completions endpoint. Leave blank to pause classification.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="api_key">API key</label>
 		<div class="group-controls">
-			<input type="password" name="api_key" id="api_key" class="w100" autocomplete="new-password" value="<?= $escape($this->getUserConfigurationString('api_key') ?? '') ?>" />
+			<input type="password" name="api_key" id="api_key" class="w100" autocomplete="new-password" value="<?= $escape($this->getSettingString('api_key') ?? '') ?>" />
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="model">Model</label>
 		<div class="group-controls">
-			<input type="text" name="model" id="model" class="w100" value="<?= $escape($this->getUserConfigurationString('model') ?? 'gpt-4o-mini') ?>" />
+			<input type="text" name="model" id="model" class="w100" value="<?= $escape($this->getSettingString('model') ?? 'gpt-4o-mini') ?>" />
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="timeout">Primary request timeout (seconds)</label>
 		<div class="group-controls">
-			<input type="number" name="timeout" id="timeout" min="5" max="360" value="<?= $this->getUserConfigurationInt('timeout') ?? 45 ?>" />
+			<input type="number" name="timeout" id="timeout" min="5" max="360" value="<?= $this->getSettingInt('timeout') ?? 45 ?>" />
 		</div>
 	</div>
 
@@ -61,33 +62,33 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<div class="form-group">
 		<label class="group-name" for="fallback_enabled">Enable automatic fallback</label>
 		<div class="group-controls">
-			<input type="checkbox" name="fallback_enabled" id="fallback_enabled" value="1" <?= ($this->getUserConfigurationBool('fallback_enabled') ?? false) ? 'checked' : '' ?> />
+			<input type="checkbox" name="fallback_enabled" id="fallback_enabled" value="1" <?= ($this->getSettingBool('fallback_enabled') ?? false) ? 'checked' : '' ?> />
 			<p class="help">If the primary provider fails, times out, is rate-limited, or returns an invalid response, retry the same article with this provider. A primary-provider cooldown prevents repeatedly hitting a provider that is temporarily unavailable.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="fallback_api_url">Fallback API base URL</label>
 		<div class="group-controls">
-			<input type="url" name="fallback_api_url" id="fallback_api_url" class="w100" placeholder="http://192.168.1.50:11434/v1" value="<?= $escape($this->getUserConfigurationString('fallback_api_url') ?? '') ?>" />
+			<input type="url" name="fallback_api_url" id="fallback_api_url" class="w100" placeholder="http://192.168.1.50:11434/v1" value="<?= $escape($this->getSettingString('fallback_api_url') ?? '') ?>" />
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="fallback_api_key">Fallback API key</label>
 		<div class="group-controls">
-			<input type="password" name="fallback_api_key" id="fallback_api_key" class="w100" autocomplete="new-password" value="<?= $escape($this->getUserConfigurationString('fallback_api_key') ?? '') ?>" />
+			<input type="password" name="fallback_api_key" id="fallback_api_key" class="w100" autocomplete="new-password" value="<?= $escape($this->getSettingString('fallback_api_key') ?? '') ?>" />
 			<p class="help">Optional for local Ollama or other endpoints that do not require authentication.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="fallback_model">Fallback model</label>
 		<div class="group-controls">
-			<input type="text" name="fallback_model" id="fallback_model" class="w100" value="<?= $escape($this->getUserConfigurationString('fallback_model') ?? '') ?>" />
+			<input type="text" name="fallback_model" id="fallback_model" class="w100" value="<?= $escape($this->getSettingString('fallback_model') ?? '') ?>" />
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="fallback_timeout">Fallback request timeout (seconds)</label>
 		<div class="group-controls">
-			<input type="number" name="fallback_timeout" id="fallback_timeout" min="5" max="360" value="<?= $this->getUserConfigurationInt('fallback_timeout') ?? 45 ?>" />
+			<input type="number" name="fallback_timeout" id="fallback_timeout" min="5" max="360" value="<?= $this->getSettingInt('fallback_timeout') ?? 45 ?>" />
 		</div>
 	</div>
 
@@ -109,14 +110,14 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<div class="form-group">
 		<label class="group-name" for="interests">What kinds of articles do you want to hear about?</label>
 		<div class="group-controls">
-			<textarea name="interests" id="interests" class="w100" rows="9" placeholder="I am interested in... Describe subjects, developments, projects, and the kinds of stories you find worthwhile. Write naturally; this does not need to be a list of keywords."><?= $escape($this->getUserConfigurationString('interests') ?? '') ?></textarea>
+			<textarea name="interests" id="interests" class="w100" rows="9" placeholder="I am interested in... Describe subjects, developments, projects, and the kinds of stories you find worthwhile. Write naturally; this does not need to be a list of keywords."><?= $escape($this->getSettingString('interests') ?? '') ?></textarea>
 			<p class="help">This natural-language profile is the primary source of truth for relevance scoring. Related concepts can count even when you do not list every keyword.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="avoid">What should the system generally avoid?</label>
 		<div class="group-controls">
-			<textarea name="avoid" id="avoid" class="w100" rows="4" placeholder="I am less interested in... Generic marketing, minor maintenance releases, repetitive coverage, etc."><?= $escape($this->getUserConfigurationString('avoid') ?? '') ?></textarea>
+			<textarea name="avoid" id="avoid" class="w100" rows="4" placeholder="I am less interested in... Generic marketing, minor maintenance releases, repetitive coverage, etc."><?= $escape($this->getSettingString('avoid') ?? '') ?></textarea>
 			<p class="help">Optional natural-language negative preferences. These are separate from AI-generated article tags.</p>
 		</div>
 	</div>
@@ -130,7 +131,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 				id="feedback_max_age_days"
 				min="0"
 				max="3650"
-				value="<?= $this->getUserConfigurationInt('feedback_max_age_days') ?? 365 ?>"
+				value="<?= $this->getSettingInt('feedback_max_age_days') ?? 365 ?>"
 			/>
 			<p class="help">The default is 365 days. Set to 0 to keep feedback eligible indefinitely. The 20 most recent eligible examples are sent with a classification request. Expired feedback remains in your history.</p>
 		</div>
@@ -140,7 +141,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<div class="form-group">
 		<label class="group-name" for="system_prompt">AI system prompt</label>
 		<div class="group-controls">
-			<textarea name="system_prompt" id="system_prompt" class="w100" rows="20"><?= $escape($this->getUserConfigurationString('system_prompt') ?: AINotificationsClassifier::DEFAULT_SYSTEM_PROMPT) ?></textarea>
+			<textarea name="system_prompt" id="system_prompt" class="w100" rows="20"><?= $escape($this->getSettingString('system_prompt') ?: AINotificationsClassifier::DEFAULT_SYSTEM_PROMPT) ?></textarea>
 			<p class="help">Controls how the AI evaluates articles. The built-in default is shown when no custom prompt is saved. Clear this field and save to restore the default.</p>
 			<p class="help">The classifier expects valid JSON containing score, topics, reason, and interest_matches. Preserve this output structure when customizing the prompt.</p>
 		</div>
@@ -194,7 +195,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<div class="form-group">
 		<label class="group-name" for="threshold">Minimum relevance score</label>
 		<div class="group-controls">
-			<input type="number" name="threshold" id="threshold" min="0" max="10" value="<?= $this->getUserConfigurationInt('threshold') ?? 8 ?>" />
+			<input type="number" name="threshold" id="threshold" min="0" max="10" value="<?= $this->getSettingInt('threshold') ?? 8 ?>" />
 			<p class="help">Articles at or above this score receive the AI: Notify tag and are sent to each enabled notification service.</p>
 		</div>
 	</div>
@@ -207,7 +208,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 				name="ignore_auto_read"
 				id="ignore_auto_read"
 				value="1"
-				<?= ($this->getUserConfigurationBool('ignore_auto_read') ?? true) ? 'checked' : '' ?>
+				<?= ($this->getSettingBool('ignore_auto_read') ?? true) ? 'checked' : '' ?>
 			/>
 			<p class="help">
 				When enabled, articles FreshRSS has marked as read before their first AI classification
@@ -222,65 +223,65 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<div class="form-group">
 		<label class="group-name" for="ntfy_enabled">Send qualifying articles to ntfy</label>
 		<div class="group-controls">
-			<input type="checkbox" name="ntfy_enabled" id="ntfy_enabled" value="1" <?= ($this->getUserConfigurationBool('ntfy_enabled') ?? false) ? 'checked' : '' ?> />
+			<input type="checkbox" name="ntfy_enabled" id="ntfy_enabled" value="1" <?= ($this->getSettingBool('ntfy_enabled') ?? false) ? 'checked' : '' ?> />
 			<p class="help">Sends an ntfy message after an article reaches the relevance threshold above. Notifications are off until enabled here.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="ntfy_ignore_updated">Ignore updated articles</label>
 		<div class="group-controls">
-			<input type="checkbox" name="ntfy_ignore_updated" id="ntfy_ignore_updated" value="1" <?= ($this->getUserConfigurationBool('ntfy_ignore_updated') ?? false) ? 'checked' : '' ?> />
+			<input type="checkbox" name="ntfy_ignore_updated" id="ntfy_ignore_updated" value="1" <?= ($this->getSettingBool('ntfy_ignore_updated') ?? false) ? 'checked' : '' ?> />
 			<p class="help">When off, a qualifying update replaces the existing ntfy notification. When on, updated articles are not reclassified for ntfy. Default: off.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="ntfy_topic">ntfy topic</label>
 		<div class="group-controls">
-			<input type="text" name="ntfy_topic" id="ntfy_topic" class="w100" maxlength="64" placeholder="my-freshrss-topic" value="<?= $escape($this->getUserConfigurationString('ntfy_topic') ?? '') ?>" />
+			<input type="text" name="ntfy_topic" id="ntfy_topic" class="w100" maxlength="64" placeholder="my-freshrss-topic" value="<?= $escape($this->getSettingString('ntfy_topic') ?? '') ?>" />
 			<p class="help">Use a hard-to-guess topic name. ntfy.sh topics are public to anyone who knows the name.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="ntfy_server_url">ntfy server</label>
 		<div class="group-controls">
-			<input type="url" name="ntfy_server_url" id="ntfy_server_url" class="w100" value="<?= $escape($this->getUserConfigurationString('ntfy_server_url') ?? 'https://ntfy.sh') ?>" />
+			<input type="url" name="ntfy_server_url" id="ntfy_server_url" class="w100" value="<?= $escape($this->getSettingString('ntfy_server_url') ?? 'https://ntfy.sh') ?>" />
 			<p class="help">Defaults to https://ntfy.sh. Set this to your own ntfy server if you self-host.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="ntfy_token">ntfy access token</label>
 		<div class="group-controls">
-			<input type="password" name="ntfy_token" id="ntfy_token" class="w100" autocomplete="new-password" value="<?= $escape($this->getUserConfigurationString('ntfy_token') ?? '') ?>" />
+			<input type="password" name="ntfy_token" id="ntfy_token" class="w100" autocomplete="new-password" value="<?= $escape($this->getSettingString('ntfy_token') ?? '') ?>" />
 			<p class="help">Optional. Used as a Bearer token for a server or topic that requires authentication. Use HTTPS when sending a token over a network.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="ntfy_include_icon">Include feed icon</label>
 		<div class="group-controls">
-			<input type="checkbox" name="ntfy_include_icon" id="ntfy_include_icon" value="1" <?= ($this->getUserConfigurationBool('ntfy_include_icon') ?? true) ? 'checked' : '' ?> />
+			<input type="checkbox" name="ntfy_include_icon" id="ntfy_include_icon" value="1" <?= ($this->getSettingBool('ntfy_include_icon') ?? true) ? 'checked' : '' ?> />
 			<p class="help">Pass the feed favicon to ntfy as the notification icon.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="ntfy_title_template">Notification title template</label>
 		<div class="group-controls">
-			<input type="text" name="ntfy_title_template" id="ntfy_title_template" class="w100" value="<?= $escape($this->getUserConfigurationString('ntfy_title_template') ?? '{source} - {title}') ?>" />
+			<input type="text" name="ntfy_title_template" id="ntfy_title_template" class="w100" value="<?= $escape($this->getSettingString('ntfy_title_template') ?? '{source} - {title}') ?>" />
 			<p class="help">Default: {source} - {title}. Uses the same FreshRSS variables as the body template.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="ntfy_template">Message template</label>
 		<div class="group-controls">
-			<textarea name="ntfy_template" id="ntfy_template" class="w100" rows="6"><?= $escape($this->getUserConfigurationString('ntfy_template') ?? "{content}") ?></textarea>
+			<textarea name="ntfy_template" id="ntfy_template" class="w100" rows="6"><?= $escape($this->getSettingString('ntfy_template') ?? "{content}") ?></textarea>
 			<p class="help">Available: {source} or {feed_name}, {title}, {content} or {body}, {url} or {link}, {date}, {date_published}, {date_timestamp}, {author}, {feed_url}, {tags}, and {user}. Article content is sent as plain text. Messages longer than 4,000 bytes are shortened.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="ntfy_click_enabled">Notification tap</label>
 		<div class="group-controls">
-			<input type="checkbox" name="ntfy_click_enabled" id="ntfy_click_enabled" value="1" <?= ($this->getUserConfigurationBool('ntfy_click_enabled') ?? true) ? 'checked' : '' ?> />
+			<input type="checkbox" name="ntfy_click_enabled" id="ntfy_click_enabled" value="1" <?= ($this->getSettingBool('ntfy_click_enabled') ?? true) ? 'checked' : '' ?> />
 			<select name="ntfy_click_target" id="ntfy_click_target">
-				<?php $clickTarget = $this->getUserConfigurationString('ntfy_click_target') ?? 'original'; ?>
+				<?php $clickTarget = $this->getSettingString('ntfy_click_target') ?? 'original'; ?>
 				<option value="original" <?= $clickTarget === 'original' ? 'selected' : '' ?>>Open original article</option>
 				<option value="freshrss" <?= $clickTarget === 'freshrss' ? 'selected' : '' ?>>Open in FreshRSS</option>
 			</select>
@@ -291,9 +292,9 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<div class="form-group">
 		<label class="group-name" for="ntfy_left_button_enabled">Left button</label>
 		<div class="group-controls">
-			<input type="checkbox" name="ntfy_left_button_enabled" id="ntfy_left_button_enabled" value="1" <?= ($this->getUserConfigurationBool('ntfy_left_button_enabled') ?? false) ? 'checked' : '' ?> />
+			<input type="checkbox" name="ntfy_left_button_enabled" id="ntfy_left_button_enabled" value="1" <?= ($this->getSettingBool('ntfy_left_button_enabled') ?? false) ? 'checked' : '' ?> />
 			<select name="ntfy_left_button_action" id="ntfy_left_button_action">
-				<?php $leftAction = $this->getUserConfigurationString('ntfy_left_button_action') ?? 'good'; ?>
+				<?php $leftAction = $this->getSettingString('ntfy_left_button_action') ?? 'good'; ?>
 				<option value="good" <?= $leftAction === 'good' ? 'selected' : '' ?>>More like this</option>
 				<option value="bad" <?= $leftAction === 'bad' ? 'selected' : '' ?>>Less like this</option>
 				<option value="freshrss" <?= $leftAction === 'freshrss' ? 'selected' : '' ?>>Open in FreshRSS</option>
@@ -306,9 +307,9 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<div class="form-group">
 		<label class="group-name" for="ntfy_right_button_enabled">Right button</label>
 		<div class="group-controls">
-			<input type="checkbox" name="ntfy_right_button_enabled" id="ntfy_right_button_enabled" value="1" <?= ($this->getUserConfigurationBool('ntfy_right_button_enabled') ?? false) ? 'checked' : '' ?> />
+			<input type="checkbox" name="ntfy_right_button_enabled" id="ntfy_right_button_enabled" value="1" <?= ($this->getSettingBool('ntfy_right_button_enabled') ?? false) ? 'checked' : '' ?> />
 			<select name="ntfy_right_button_action" id="ntfy_right_button_action">
-				<?php $rightAction = $this->getUserConfigurationString('ntfy_right_button_action') ?? 'bad'; ?>
+				<?php $rightAction = $this->getSettingString('ntfy_right_button_action') ?? 'bad'; ?>
 				<option value="good" <?= $rightAction === 'good' ? 'selected' : '' ?>>More like this</option>
 				<option value="bad" <?= $rightAction === 'bad' ? 'selected' : '' ?>>Less like this</option>
 				<option value="freshrss" <?= $rightAction === 'freshrss' ? 'selected' : '' ?>>Open in FreshRSS</option>
@@ -325,28 +326,28 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		<div class="form-group">
 			<label class="group-name" for="webhook_enabled">Send qualifying articles to a Webhook</label>
 			<div class="group-controls">
-				<input type="checkbox" name="webhook_enabled" id="webhook_enabled" value="1" <?= ($this->getUserConfigurationBool('webhook_enabled') ?? false) ? 'checked' : '' ?> />
+				<input type="checkbox" name="webhook_enabled" id="webhook_enabled" value="1" <?= ($this->getSettingBool('webhook_enabled') ?? false) ? 'checked' : '' ?> />
 				<p class="help">Sends one JSON POST after an article reaches the relevance threshold. Webhook and ntfy can be enabled independently.</p>
 			</div>
 		</div>
 		<div class="form-group">
 			<label class="group-name" for="webhook_ignore_updated">Ignore updated articles</label>
 			<div class="group-controls">
-				<input type="checkbox" name="webhook_ignore_updated" id="webhook_ignore_updated" value="1" <?= ($this->getUserConfigurationBool('webhook_ignore_updated') ?? true) ? 'checked' : '' ?> />
+				<input type="checkbox" name="webhook_ignore_updated" id="webhook_ignore_updated" value="1" <?= ($this->getSettingBool('webhook_ignore_updated') ?? true) ? 'checked' : '' ?> />
 				<p class="help">When off, send an article.updated event with a stable article_key so your receiver can update its existing record. Configure the receiver to upsert by that key. Default: on.</p>
 			</div>
 		</div>
 		<div class="form-group">
 			<label class="group-name" for="webhook_url">Webhook URL</label>
 			<div class="group-controls">
-				<input type="url" name="webhook_url" id="webhook_url" class="w100" placeholder="https://example.com/webhook" value="<?= $escape($this->getUserConfigurationString('webhook_url') ?? '') ?>" />
+				<input type="url" name="webhook_url" id="webhook_url" class="w100" placeholder="https://example.com/webhook" value="<?= $escape($this->getSettingString('webhook_url') ?? '') ?>" />
 				<p class="help">The request contains the GReader-style article fields, AI decision details, and signed feedback actions.</p>
 			</div>
 		</div>
 		<div class="form-group">
 			<label class="group-name" for="webhook_secret">Webhook shared secret</label>
 			<div class="group-controls">
-				<input type="password" name="webhook_secret" id="webhook_secret" class="w100" autocomplete="new-password" value="<?= $escape($this->getUserConfigurationString('webhook_secret') ?? '') ?>" />
+				<input type="password" name="webhook_secret" id="webhook_secret" class="w100" autocomplete="new-password" value="<?= $escape($this->getSettingString('webhook_secret') ?? '') ?>" />
 				<p class="help">Optional. Sent in the <code>X-FreshRSS-Pass</code> header. Use HTTPS when sending a secret over a network.</p>
 			</div>
 		</div>
@@ -356,35 +357,35 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<div class="form-group">
 		<label class="group-name" for="max_content_length">Maximum feed-content characters</label>
 		<div class="group-controls">
-			<input type="number" name="max_content_length" id="max_content_length" min="500" max="30000" value="<?= $this->getUserConfigurationInt('max_content_length') ?? 6000 ?>" />
+			<input type="number" name="max_content_length" id="max_content_length" min="500" max="30000" value="<?= $this->getSettingInt('max_content_length') ?? 6000 ?>" />
 			<p class="help">Uses only article content already retrieved by FreshRSS; no full-article scraping.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="max_article_age_hours">Maximum article age (hours)</label>
 		<div class="group-controls">
-			<input type="number" name="max_article_age_hours" id="max_article_age_hours" min="1" max="8760" value="<?= $this->getUserConfigurationInt('max_article_age_hours') ?? 24 ?>" />
+			<input type="number" name="max_article_age_hours" id="max_article_age_hours" min="1" max="8760" value="<?= $this->getSettingInt('max_article_age_hours') ?? 24 ?>" />
 			<p class="help">Only classify articles published within this many hours. Older articles imported when a feed is added or refreshed are skipped.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="max_queue_size">Maximum pending articles</label>
 		<div class="group-controls">
-			<input type="number" name="max_queue_size" id="max_queue_size" min="1" max="1000" value="<?= $this->getUserConfigurationInt('max_queue_size') ?? 100 ?>" />
+			<input type="number" name="max_queue_size" id="max_queue_size" min="1" max="1000" value="<?= $this->getSettingInt('max_queue_size') ?? 100 ?>" />
 			<p class="help">When the pending queue exceeds this limit, the oldest articles by publication date are marked skipped. In-progress and completed jobs are not counted.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="batch_size">Maximum articles per FreshRSS run</label>
 		<div class="group-controls">
-			<input type="number" name="batch_size" id="batch_size" min="1" max="20" value="<?= $this->getUserConfigurationInt('batch_size') ?? 5 ?>" />
+			<input type="number" name="batch_size" id="batch_size" min="1" max="20" value="<?= $this->getSettingInt('batch_size') ?? 5 ?>" />
 			<p class="help">The queue processes up to this many articles per FreshRSS run, across both maintenance and post-refresh passes. Remaining articles stay queued for a later run. Higher numbers mean more articles processed at once, but you may see notification spam as many notifications could come from the batch.</p>
 		</div>
 	</div>
 	<div class="form-group">
 		<label class="group-name" for="enable_tags">Apply AI-generated FreshRSS tags</label>
 		<div class="group-controls">
-			<input type="checkbox" name="enable_tags" id="enable_tags" value="1" <?= ($this->getUserConfigurationBool('enable_tags') ?? true) ? 'checked' : '' ?> />
+			<input type="checkbox" name="enable_tags" id="enable_tags" value="1" <?= ($this->getSettingBool('enable_tags') ?? true) ? 'checked' : '' ?> />
 			<p class="help">Adds subject tags in the reserved “AI: ” namespace and “AI: Notify” above the threshold. Existing non-AI tags are preserved.</p>
 		</div>
 	</div>
@@ -416,7 +417,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 	<?php else: ?>
 		<?php foreach ($recentResults as $item): ?>
 			<?php
-			$currentThreshold = $this->getUserConfigurationInt('threshold') ?? 8;
+			$currentThreshold = $this->getSettingInt('threshold') ?? 8;
 			$isAboveThreshold = (int)$item['score'] >= $currentThreshold;
 			$feedback = is_string($item['feedback'] ?? null) ? $item['feedback'] : '';
 			$feedbackLabel = match ($feedback) {

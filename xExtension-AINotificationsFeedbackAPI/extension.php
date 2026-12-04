@@ -91,14 +91,28 @@ final class AINotificationsFeedbackAPIExtension extends Minz_Extension {
 			$settingsValue = is_array($extensionConfigs)
 				? ($extensionConfigs[self::SOURCE_EXTENSION_NAME] ?? null)
 				: null;
-			$settings = is_array($settingsValue) ? $settingsValue : null;
-			$secret = is_string($settings['ntfy_feedback_secret'] ?? null)
-				? $settings['ntfy_feedback_secret']
-				: '';
-			if (
-				!is_array($enabledExtensions) || empty($enabledExtensions[self::SOURCE_EXTENSION_NAME]) ||
-				$secret === ''
-			) {
+			$legacySettings = is_array($settingsValue) ? $settingsValue : [];
+
+			if (!is_array($enabledExtensions) || empty($enabledExtensions[self::SOURCE_EXTENSION_NAME])) {
+				$this->respond(403, ['ok' => false, 'error' => 'Invalid feedback signature.']);
+				return;
+			}
+
+			try {
+				$settingsDb = new AINotificationsDatabase();
+				$settingsDb->initializeSettings(
+					$legacySettings,
+					AINotificationsExtension::settingsDefaults()
+				);
+				$settings = $settingsDb->getSettings();
+				$secret = $settingsDb->getSettingString('ntfy_feedback_secret') ?? '';
+			} catch (Throwable $e) {
+				Minz_Log::warning('AI Notifications feedback API could not load settings.');
+				$this->respond(500, ['ok' => false, 'error' => 'Could not load feedback settings.']);
+				return;
+			}
+
+			if ($secret === '') {
 				$this->respond(403, ['ok' => false, 'error' => 'Invalid feedback signature.']);
 				return;
 			}
@@ -117,7 +131,7 @@ final class AINotificationsFeedbackAPIExtension extends Minz_Extension {
 				return;
 			}
 
-			(new AINotificationsDatabase())->saveFeedback(
+			$settingsDb->saveFeedback(
 				$feedId,
 				$guid,
 				$entryId,
