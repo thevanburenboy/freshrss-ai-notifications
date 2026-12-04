@@ -704,7 +704,14 @@ private function decodeSetting(string $value): mixed {
 				classified_at = CURRENT_TIMESTAMP
 			SQL);
 
-		$statement->execute([
+		if ($statement === false) {
+			throw new RuntimeException(
+				'Could not prepare AI Notifications classification result: ' .
+				json_encode($this->pdo->errorInfo())
+			);
+		}
+
+		$executed = $statement->execute([
 			':entry_id' => $entry->id(),
 			':feed_id' => $entry->feedId(),
 			':guid' => $entry->guid(),
@@ -720,8 +727,15 @@ private function decodeSetting(string $value): mixed {
 			':model' => $result['model'],
 			':content_hash' => $contentHash,
 			':article_url_key' => $articleUrlKey,
-			':is_duplicate' => $isDuplicate,
+			':is_duplicate' => $isDuplicate ? '1' : '0',
 		]);
+
+		if (!$executed) {
+			throw new RuntimeException(
+				'Could not save AI Notifications classification result: ' .
+				json_encode($statement->errorInfo())
+			);
+		}
 	}
 
 	/** @return list<array<string,mixed>> */
