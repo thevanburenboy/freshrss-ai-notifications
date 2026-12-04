@@ -197,7 +197,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		<label class="group-name" for="threshold">Minimum relevance score</label>
 		<div class="group-controls">
 			<input type="number" name="threshold" id="threshold" min="0" max="10" value="<?= $this->getSettingInt('threshold') ?? 8 ?>" />
-			<p class="help">Articles at or above this score receive the AI: Notify tag and are sent to each enabled notification service.</p>
+			<p class="help">Articles at or above this score receive the AI: Notify tag and are sent to each enabled notification service, subject to the AutoRead and Duplicate settings.</p>
 		</div>
 	</div>
 
@@ -219,13 +219,31 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 
+	<div class="form-group">
+		<label class="group-name" for="suppress_duplicate_notifications">Suppress duplicate URL notifications</label>
+		<div class="group-controls">
+			<input
+				type="checkbox"
+				name="suppress_duplicate_notifications"
+				id="suppress_duplicate_notifications"
+				value="1"
+				<?= ($this->getSettingBool('suppress_duplicate_notifications') ?? true) ? 'checked' : '' ?>
+			/>
+			<p class="help">
+				Articles with a URL already classified (aka duplicate article, often via another feed from the same website) are still classified and stored with their normal score,
+				but are not sent to ntfy or the webhook. Turn this off to send qualifying duplicates; their duplicate flag remains stored.
+				Known tracking parameters are ignored, while other query parameters are kept because some identify the article.
+			</p>
+		</div>
+	</div>
+
 	<details class="box" style="margin: .6em 0; padding: .6em; border: 1px solid var(--border-color, #888); border-radius: 5px;">
 		<summary style="cursor:pointer;"><strong>Basic ntfy notifications</strong></summary>
 	<div class="form-group">
 		<label class="group-name" for="ntfy_enabled">Send qualifying articles to ntfy</label>
 		<div class="group-controls">
 			<input type="checkbox" name="ntfy_enabled" id="ntfy_enabled" value="1" <?= ($this->getSettingBool('ntfy_enabled') ?? false) ? 'checked' : '' ?> />
-			<p class="help">Sends an ntfy message after an article reaches the relevance threshold above. Notifications are off until enabled here.</p>
+			<p class="help">Sends an ntfy message after an article reaches the relevance threshold above and is not subject to the AutoRead and Duplicate settings. Notifications are off until enabled here.</p>
 		</div>
 	</div>
 	<div class="form-group">
@@ -328,7 +346,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 			<label class="group-name" for="webhook_enabled">Send qualifying articles to a Webhook</label>
 			<div class="group-controls">
 				<input type="checkbox" name="webhook_enabled" id="webhook_enabled" value="1" <?= ($this->getSettingBool('webhook_enabled') ?? false) ? 'checked' : '' ?> />
-				<p class="help">Sends one JSON POST after an article reaches the relevance threshold. Webhook and ntfy can be enabled independently.</p>
+				<p class="help">Sends one JSON POST after an article reaches the relevance threshold and is not subject to the AutoRead and Duplicate settings. Webhook and ntfy can be enabled independently.</p>
 			</div>
 		</div>
 		<div class="form-group">
@@ -453,6 +471,12 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		<?php foreach ($recentResults as $item): ?>
 			<?php
 			$currentThreshold = $this->getSettingInt('threshold') ?? 8;
+			$isDuplicate = (int)($item['is_duplicate'] ?? 0) === 1;
+			$duplicateStatus = $isDuplicate
+				? (($this->getSettingBool('suppress_duplicate_notifications') ?? true)
+					? ' · Duplicate URL; delivery suppressed'
+					: ' · Duplicate URL; suppression disabled')
+				: '';
 			$isAboveThreshold = (int)$item['score'] >= $currentThreshold;
 			$feedback = is_string($item['feedback'] ?? null) ? $item['feedback'] : '';
 			$feedbackLabel = match ($feedback) {
@@ -468,7 +492,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 			<div style="margin:.8em 0; padding:.7em; border:1px solid var(--border-color, #888); border-radius:5px;">
 				<div style="display:flex; flex-wrap:wrap; gap:.5em; align-items:center;">
 					<strong><?php if ($safeLink !== ''): ?><a href="<?= $escape($safeLink) ?>" target="_blank" rel="noopener noreferrer"><?= $escape($title) ?></a><?php else: ?><?= $escape($title) ?><?php endif; ?></strong>
-					<span class="help">Score: <?= (int)$item['score'] ?>/10 · <?= $isAboveThreshold ? 'Selected' : 'Not selected' ?></span>
+					<span class="help">Score: <?= (int)$item['score'] ?>/10 · <?= $isAboveThreshold ? 'Selected' : 'Not selected' ?><?= $duplicateStatus ?></span>
 				</div>
 				<p class="help"><?= $escape((string)($item['feed_name'] ?? '')) ?> · <?= $escape((string)$item['model']) ?> (<?= $escape((string)$item['provider']) ?>)</p>
 				<p><?= $escape((string)$item['reason']) ?></p>

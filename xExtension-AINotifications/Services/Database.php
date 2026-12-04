@@ -100,6 +100,9 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 			SQL,
 			'ALTER TABLE `_ai_notifications_queue` ADD COLUMN IF NOT EXISTS is_update BOOLEAN NOT NULL DEFAULT FALSE',
 			'ALTER TABLE `_ai_notifications_queue` ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ NULL',
+			'ALTER TABLE `_ai_notifications_results` ADD COLUMN IF NOT EXISTS article_url_key CHAR(64) NOT NULL DEFAULT \'\'',
+			'ALTER TABLE `_ai_notifications_results` ADD COLUMN IF NOT EXISTS is_duplicate BOOLEAN NOT NULL DEFAULT FALSE',
+			'CREATE INDEX IF NOT EXISTS ai_notifications_results_article_url_key_idx ON `_ai_notifications_results` (article_url_key)',
 		];
 		foreach ($migrations as $statement) {
 			if ($this->pdo->exec($statement) === false) {
@@ -107,6 +110,7 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 				return false;
 			}
 		}
+		$this->backfillArticleUrlKeys();
 		return true;
 	}
 
@@ -472,6 +476,174 @@ private function decodeSetting(string $value): mixed {
 		return $statement->rowCount();
 	}
 
+	public static function articleUrlKey(FreshRSS_Entry $entry): string {
+		return self::articleUrlKeyFromValues(
+			$entry->link(),
+			$entry->guid(),
+			$entry->feedId()
+		);
+	}
+
+	private static function articleUrlKeyFromValues(string $link, string $guid, int $feedId): string {
+		$link = html_entity_decode(trim($link), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+		$key = self::urlKeyFromString($link);
+
+		if ($key !== '') {
+			return $key;
+		}
+
+		$key = self::urlKeyFromString(trim($guid));
+		if ($key !== '') {
+			return $key;
+		}
+
+		// Keep entries without an HTTP(S) article URL distinct by feed and GUID.
+		return hash('sha256', "non-url\n" . $feedId . "\n" . $guid);
+	}
+
+	private static function urlKeyFromString(string $url): string {
+		$parts = parse_url($url);
+		if (
+			!is_array($parts) ||
+			!isset($parts['scheme'], $parts['host']) ||
+			isset($parts['user']) ||
+			isset($parts['pass'])
+		) {
+			return '';
+		}
+
+		$scheme = strtolower((string)$parts['scheme']);
+		if (!in_array($scheme, ['http', 'https'], true)) {
+			return '';
+		}
+
+		$host = strtolower(rtrim((string)$parts['host'], '.'));
+		if ($host === '') {
+			return '';
+		}
+
+		$port = isset($parts['port']) ? (int)$parts['port'] : null;
+		$isDefaultPort =
+			($scheme === 'http' && $port === 80) ||
+			($scheme === 'https' && $port === 443);
+		$portPart = $port !== null && !$isDefaultPort ? ':' . $port : '';
+
+		$path = (string)($parts['path'] ?? '/');
+		if ($path === '') {
+			$path = '/';
+		} elseif ($path !== '/') {
+			$path = rtrim($path, '/');
+			if ($path === '') {
+				$path = '/';
+			}
+		}
+
+		$trackingNames = [
+			'fbclid', 'gclid', 'dclid', 'gbraid', 'wbraid', 'msclkid',
+			'mc_cid', 'mc_eid', 'igshid', '_ga', '_gl',
+		];
+
+		$queryParts = [];
+		foreach (explode('&', (string)($parts['query'] ?? '')) as $pair) {
+			if ($pair === '') {
+				continue;
+			}
+
+			[$name, $value] = array_pad(explode('=', $pair, 2), 2, '');
+			$decodedName = urldecode($name);
+			$lowerName = strtolower($decodedName);
+
+			if (
+				str_starts_with($lowerName, 'utm_') ||
+				in_array($lowerName, $trackingNames, true)
+			) {
+				continue;
+			}
+
+			$queryParts[] = rawurlencode($decodedName) . '=' . rawurlencode(urldecode($value));
+		}
+
+		sort($queryParts, SORT_STRING);
+
+		// Scheme and fragment are omitted; content-identifying query parameters remain.
+		$normalizedUrl = $host . $portPart . $path;
+		if ($queryParts !== []) {
+			$normalizedUrl .= '?' . implode('&', $queryParts);
+		}
+
+		return hash('sha256', $normalizedUrl);
+	}
+
+	private function backfillArticleUrlKeys(): void {
+		$statement = $this->pdo->query(<<<'SQL'
+			SELECT id, entry_id, feed_id, guid, entry_link
+			FROM `_ai_notifications_results`
+			ORDER BY entry_id ASC NULLS LAST, id ASC
+			SQL);
+
+		if ($statement === false) {
+			throw new RuntimeException('Could not load AI Notifications results for URL-key migration.');
+		}
+
+		$update = $this->pdo->prepare(<<<'SQL'
+			UPDATE `_ai_notifications_results`
+			SET article_url_key = :article_url_key,
+				is_duplicate = :is_duplicate
+			WHERE id = :id
+			SQL);
+
+		if ($update === false) {
+			throw new RuntimeException('Could not prepare AI Notifications URL-key migration.');
+		}
+
+		$seen = [];
+		foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+			$urlKey = self::articleUrlKeyFromValues(
+				(string)($row['entry_link'] ?? ''),
+				(string)($row['guid'] ?? ''),
+				(int)($row['feed_id'] ?? 0)
+			);
+			$isDuplicate = isset($seen[$urlKey]);
+			$seen[$urlKey] = true;
+
+			$update->execute([
+				':article_url_key' => $urlKey,
+				':is_duplicate' => $isDuplicate,
+				':id' => (int)$row['id'],
+			]);
+		}
+	}
+
+	public function hasPriorArticleUrlKey(string $urlKey, int $feedId, string $guid): bool {
+		$statement = $this->pdo->prepare(<<<'SQL'
+			SELECT 1
+			FROM `_ai_notifications_results`
+			WHERE article_url_key = :article_url_key
+				AND NOT (feed_id = :feed_id AND guid = :guid)
+			LIMIT 1
+			SQL);
+
+		$statement->execute([
+			':article_url_key' => $urlKey,
+			':feed_id' => $feedId,
+			':guid' => $guid,
+		]);
+
+		return $statement->fetchColumn() !== false;
+	}
+
+	public function getResultIsDuplicate(int $feedId, string $guid): ?bool {
+		$statement = $this->pdo->prepare(<<<'SQL'
+			SELECT CASE WHEN is_duplicate THEN 1 ELSE 0 END
+			FROM `_ai_notifications_results`
+			WHERE feed_id = :feed_id AND guid = :guid
+			SQL);
+		$statement->execute([':feed_id' => $feedId, ':guid' => $guid]);
+
+		$value = $statement->fetchColumn();
+		return $value === false ? null : (int)$value === 1;
+	}
+
 	public static function contentHash(FreshRSS_Entry $entry): string {
 		return sha1($entry->title() . "\n" . strip_tags($entry->content()) . "\n" . $entry->link());
 	}
@@ -499,17 +671,21 @@ private function decodeSetting(string $value): mixed {
 	}
 
 	/** @param array{score:int,topics:list<string>,reason:string,interest_matches:list<string>,provider:string,model:string} $result */
-	public function saveResult(FreshRSS_Entry $entry, array $result, int $threshold): void {
+	public function saveResult(FreshRSS_Entry $entry, array $result, int $threshold, bool $isDuplicate): void {
 		$contentHash = self::contentHash($entry);
+		$articleUrlKey = self::articleUrlKey($entry);
 		$decision = $result['score'] >= $threshold ? 'notify' : 'skip';
 		$feedName = html_entity_decode($entry->feed()?->name() ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
 		$statement = $this->pdo->prepare(<<<'SQL'
 			INSERT INTO `_ai_notifications_results`
 				(entry_id, feed_id, guid, entry_title, entry_link, feed_name, score, topics, reason,
-				 interest_matches, decision, provider, model, content_hash, classified_at)
+				interest_matches, decision, provider, model, content_hash, article_url_key,
+				is_duplicate, classified_at)
 			VALUES
 				(:entry_id, :feed_id, :guid, :entry_title, :entry_link, :feed_name, :score, :topics, :reason,
-				 :interest_matches, :decision, :provider, :model, :content_hash, CURRENT_TIMESTAMP)
+				:interest_matches, :decision, :provider, :model, :content_hash, :article_url_key,
+				:is_duplicate, CURRENT_TIMESTAMP)
 			ON CONFLICT (feed_id, guid) DO UPDATE SET
 				entry_id = EXCLUDED.entry_id,
 				entry_title = EXCLUDED.entry_title,
@@ -523,9 +699,19 @@ private function decodeSetting(string $value): mixed {
 				provider = EXCLUDED.provider,
 				model = EXCLUDED.model,
 				content_hash = EXCLUDED.content_hash,
+				article_url_key = EXCLUDED.article_url_key,
+				is_duplicate = EXCLUDED.is_duplicate,
 				classified_at = CURRENT_TIMESTAMP
 			SQL);
-		$statement->execute([
+
+		if ($statement === false) {
+			throw new RuntimeException(
+				'Could not prepare AI Notifications classification result: ' .
+				json_encode($this->pdo->errorInfo())
+			);
+		}
+
+		$executed = $statement->execute([
 			':entry_id' => $entry->id(),
 			':feed_id' => $entry->feedId(),
 			':guid' => $entry->guid(),
@@ -540,7 +726,16 @@ private function decodeSetting(string $value): mixed {
 			':provider' => $result['provider'],
 			':model' => $result['model'],
 			':content_hash' => $contentHash,
+			':article_url_key' => $articleUrlKey,
+			':is_duplicate' => $isDuplicate ? '1' : '0',
 		]);
+
+		if (!$executed) {
+			throw new RuntimeException(
+				'Could not save AI Notifications classification result: ' .
+				json_encode($statement->errorInfo())
+			);
+		}
 	}
 
 	/** @return list<array<string,mixed>> */
@@ -549,7 +744,8 @@ private function decodeSetting(string $value): mixed {
 		$sql = <<<SQL
 			SELECT r.entry_id, r.feed_id, r.guid, r.entry_title, r.entry_link, r.feed_name,
 				r.score, r.reason, r.decision, r.provider, r.model, r.classified_at,
-				f.feedback, f.created_at AS feedback_at
+				f.feedback, f.created_at AS feedback_at,
+				CASE WHEN r.is_duplicate THEN 1 ELSE 0 END AS is_duplicate
 			FROM `_ai_notifications_results` r
 			LEFT JOIN `_ai_notifications_feedback` f
 				ON f.feed_id = r.feed_id AND f.guid = r.guid

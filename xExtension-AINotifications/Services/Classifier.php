@@ -191,11 +191,11 @@ PROMPT;
 
 			$failures[] = $primaryResult;
 
-			$defaultCooldown = in_array(
-				$primaryResult['failure_kind'],
-				['authentication', 'invalid_endpoint'],
-				true
-			) ? 3600 : 900;
+			$defaultCooldown = match (true) {
+				$primaryResult['status'] === 503 => 30,
+				in_array($primaryResult['failure_kind'], ['authentication', 'invalid_endpoint'], true) => 3600,
+				default => 900,
+			};
 
 			$this->extension->setClassifierConfigValue(
 				'primary_cooldown_until',
@@ -375,13 +375,31 @@ PROMPT;
 			$headers[] = 'Authorization: Bearer ' . $provider['key'];
 		}
 
-		$response = FreshRSS_http_Util::httpGet($requestUrl, null, 'json', [], [
-			CURLOPT_POST => true,
-			CURLOPT_POSTFIELDS => $request,
-			CURLOPT_HTTPHEADER => $headers,
-			CURLOPT_CONNECTTIMEOUT => min(8, $provider['timeout']),
-			CURLOPT_TIMEOUT => $provider['timeout'],
-		]);
+		$response = [];
+		for ($attempt = 0; $attempt < 3; ++$attempt) {
+			if ($attempt > 0) {
+				// Respect Retry-After before making a quick retry.
+				if ($this->freshRssRetryAt($requestUrl) > time()) {
+					break;
+				}
+				sleep(1 << ($attempt - 1)); // Wait 1s, then 2s.
+			}
+
+			$response = FreshRSS_http_Util::httpGet($requestUrl, null, 'json', [], [
+				CURLOPT_POST => true,
+				CURLOPT_POSTFIELDS => $request,
+				CURLOPT_HTTPHEADER => $headers,
+				CURLOPT_CONNECTTIMEOUT => min(8, $provider['timeout']),
+				CURLOPT_TIMEOUT => $provider['timeout'],
+			]);
+
+			$attemptStatus = is_numeric($response['status'] ?? null)
+				? (int)$response['status']
+				: 0;
+			if ($attemptStatus !== 503) {
+				break;
+			}
+		}
 
 		$status = is_numeric($response['status'] ?? null) ? (int)$response['status'] : 0;
 		if (($response['fail'] ?? true) || !is_string($response['body'] ?? null)) {
