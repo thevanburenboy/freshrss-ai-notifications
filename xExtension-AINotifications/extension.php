@@ -24,7 +24,7 @@ final class AINotificationsExtension extends Minz_Extension {
 	private const DEFAULT_NTFY_TITLE_TEMPLATE = '{source} - {title}';
 	private const DEFAULT_NTFY_TEMPLATE = "{content}";
 
-	private const DB_SCHEMA_VERSION = 7;
+	private const DB_SCHEMA_VERSION = 8;
 
 	/** @var array<string,mixed>|null */
 	private ?array $settingsCache = null;
@@ -197,6 +197,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			$systemPrompt = trim(Minz_Request::paramString('system_prompt', plaintext: true));
 			$threshold = max(0, min(10, Minz_Request::paramInt('threshold')));
 			$ignoreAutoRead = Minz_Request::paramBoolean('ignore_auto_read');
+			$suppressDuplicateNotifications = Minz_Request::paramBoolean('suppress_duplicate_notifications');
 			$maxContentLength = max(500, min(30000, Minz_Request::paramInt('max_content_length')));
 			$maxArticleAgeHours = max(1, min(8760, Minz_Request::paramInt('max_article_age_hours')));
 			$feedbackMaxAgeDays = max(0, min(3650, Minz_Request::paramInt('feedback_max_age_days')));
@@ -287,6 +288,7 @@ final class AINotificationsExtension extends Minz_Extension {
 				'avoid' => $avoid,
 				'threshold' => $threshold,
 				'ignore_auto_read' => $ignoreAutoRead,
+				'suppress_duplicate_notifications' => $suppressDuplicateNotifications,
 				'max_content_length' => $maxContentLength,
 				'max_article_age_hours' => $maxArticleAgeHours,
 				'feedback_max_age_days' => $feedbackMaxAgeDays,
@@ -520,6 +522,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			'system_prompt' => '',
 			'threshold' => 8,
 			'ignore_auto_read' => true,
+			'suppress_duplicate_notifications' => true,
 			'max_content_length' => self::DEFAULT_MAX_CONTENT_LENGTH,
 			'max_article_age_hours' => self::DEFAULT_MAX_ARTICLE_AGE_HOURS,
 			'feedback_max_age_days' => self::DEFAULT_FEEDBACK_MAX_AGE_DAYS,
@@ -917,6 +920,13 @@ final class AINotificationsExtension extends Minz_Extension {
 							continue;
 						}
 
+						$existingDuplicate = $db->getResultIsDuplicate($feedId, (string)$job['guid']);
+						$isDuplicate = $existingDuplicate ?? $db->hasPriorArticleUrlKey(
+							AINotificationsDatabase::articleUrlKey($entry),
+							$feedId,
+							(string)$job['guid']
+						);
+
 						$this->applyClassification($entry, $result);
 						if (!$entryDao->updateEntry($entry->toArray())) {
 							$db->retry((int)$job['id'], (int)$job['attempts'], 'FreshRSS could not save the article classification.');
@@ -924,14 +934,16 @@ final class AINotificationsExtension extends Minz_Extension {
 						}
 
 						$threshold = $this->getSettingInt('threshold') ?? 8;
-						$db->saveResult($entry, $result, $threshold);
+						$db->saveResult($entry, $result, $threshold, $isDuplicate);
+						$suppressDuplicateNotifications =
+							$isDuplicate && ($this->getSettingBool('suppress_duplicate_notifications') ?? true);
 						$db->complete((int)$job['id']);
 
 						$aboveThreshold = $result['score'] >= $threshold;
 						$ntfyIgnoresUpdates = $this->getSettingBool('ntfy_ignore_updated') ?? false;
 						$webhookIgnoresUpdates = $this->getSettingBool('webhook_ignore_updated') ?? true;
 
-						if (!$isUpdate || !$ntfyIgnoresUpdates) {
+						if (!$suppressDuplicateNotifications && (!$isUpdate || !$ntfyIgnoresUpdates)) {
 							if ($aboveThreshold) {
 								(new AINotificationsNtfy($this))->send($entry);
 							} elseif ($isUpdate && $previousDecision === 'notify') {
@@ -939,7 +951,10 @@ final class AINotificationsExtension extends Minz_Extension {
 							}
 						}
 
-						if ((!$isUpdate && $aboveThreshold) || ($isUpdate && !$webhookIgnoresUpdates)) {
+						if (
+							!$suppressDuplicateNotifications &&
+							((!$isUpdate && $aboveThreshold) || ($isUpdate && !$webhookIgnoresUpdates))
+						) {
 							(new AINotificationsWebhook($this))->send($entry, $result, $threshold, $isUpdate);
 						}
 					} catch (Throwable $e) {
