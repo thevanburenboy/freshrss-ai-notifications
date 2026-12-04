@@ -1,9 +1,11 @@
 <?php
 
 declare(strict_types=1);
-
 /** Storage for the current FreshRSS user. */
 final class AINotificationsDatabase extends Minz_ModelPdo {
+	private const SETTINGS_MIGRATION_KEY = '__meta_settings_migrated_v1';
+	private const SETTINGS_REVISION_KEY = '__meta_settings_revision';
+
 	public function installSchema(): bool {
 		$sql = [
 			<<<'SQL'
@@ -56,6 +58,12 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 				UNIQUE (feed_id, guid)
 			)
 			SQL,
+			<<<'SQL'
+			CREATE TABLE IF NOT EXISTS `_ai_notifications_settings` (
+				setting_key VARCHAR(191) PRIMARY KEY,
+				setting_value TEXT NOT NULL
+			)
+			SQL,
 		];
 
 		foreach ($sql as $statement) {
@@ -101,6 +109,215 @@ final class AINotificationsDatabase extends Minz_ModelPdo {
 		}
 		return true;
 	}
+
+/** @return array<string,mixed> */
+public function getSettings(): array {
+	$statement = $this->pdo->query(<<<'SQL'
+		SELECT setting_key, setting_value
+		FROM `_ai_notifications_settings`
+		SQL);
+
+	if ($statement === false) {
+		throw new RuntimeException('Could not read AI Notifications settings.');
+	}
+
+	$settings = [];
+	foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+		$key = $row['setting_key'] ?? null;
+		$value = $row['setting_value'] ?? null;
+		if (!is_string($key) || !is_string($value)) {
+			continue;
+		}
+		$settings[$key] = $this->decodeSetting($value);
+	}
+
+	return $settings;
+}
+
+public function getSetting(string $key): mixed {
+	$statement = $this->pdo->prepare(<<<'SQL'
+		SELECT setting_value
+		FROM `_ai_notifications_settings`
+		WHERE setting_key = :setting_key
+		SQL);
+
+	if ($statement === false || !$statement->execute([':setting_key' => $key])) {
+		throw new RuntimeException('Could not read an AI Notifications setting.');
+	}
+
+	$value = $statement->fetchColumn();
+	return is_string($value) ? $this->decodeSetting($value) : null;
+}
+
+public function getSettingString(string $key): ?string {
+	$value = $this->getSetting($key);
+	return is_string($value) ? $value : null;
+}
+
+/**
+ * Import the previous FreshRSS extension settings once, then add defaults.
+ *
+ * @param array<string,mixed> $legacySettings
+ * @param array<string,mixed> $defaults
+ */
+public function initializeSettings(array $legacySettings, array $defaults): void {
+	if ($this->getSetting(self::SETTINGS_MIGRATION_KEY) === true) {
+		return;
+	}
+
+	if (!$this->pdo->beginTransaction()) {
+		throw new RuntimeException('Could not begin AI Notifications settings migration.');
+	}
+
+	try {
+		// Another request may have completed the migration while this one waited.
+		if ($this->getSetting(self::SETTINGS_MIGRATION_KEY) !== true) {
+			foreach ($legacySettings as $key => $value) {
+				if (
+					!is_string($key) ||
+					$key === 'db_schema_version' ||
+					str_starts_with($key, '__')
+				) {
+					continue;
+				}
+				$this->writeSetting($key, $value, overwrite: false);
+			}
+
+			foreach ($defaults as $key => $value) {
+				$this->writeSetting($key, $value, overwrite: false);
+			}
+
+			$this->writeSetting(self::SETTINGS_REVISION_KEY, 0, overwrite: false);
+			$this->writeSetting(self::SETTINGS_MIGRATION_KEY, true, overwrite: false);
+		}
+
+		if (!$this->pdo->commit()) {
+			throw new RuntimeException('Could not commit AI Notifications settings migration.');
+		}
+	} catch (Throwable $e) {
+		if ($this->pdo->inTransaction()) {
+			$this->pdo->rollBack();
+		}
+		throw $e;
+	}
+}
+
+/**
+ * Save a complete settings form atomically.
+ *
+ * Returns null when the form revision is stale.
+ *
+ * @param array<string,mixed> $settings
+ */
+public function saveSettings(array $settings, int $expectedRevision): ?int {
+	if ($expectedRevision < 0) {
+		throw new InvalidArgumentException('Invalid AI Notifications settings revision.');
+	}
+	foreach ($settings as $key => $_value) {
+		if (!is_string($key) || $key === '' || str_starts_with($key, '__')) {
+			throw new InvalidArgumentException('Invalid AI Notifications setting key.');
+		}
+	}
+
+	if (!$this->pdo->beginTransaction()) {
+		throw new RuntimeException('Could not begin AI Notifications settings save.');
+	}
+
+	try {
+		$nextRevision = $expectedRevision + 1;
+		$statement = $this->pdo->prepare(<<<'SQL'
+			UPDATE `_ai_notifications_settings`
+			SET setting_value = :next_revision
+			WHERE setting_key = :revision_key
+				AND setting_value = :expected_revision
+			SQL);
+
+		if (
+			$statement === false ||
+			!$statement->execute([
+				':next_revision' => $this->encodeSetting($nextRevision),
+				':revision_key' => self::SETTINGS_REVISION_KEY,
+				':expected_revision' => $this->encodeSetting($expectedRevision),
+			])
+		) {
+			throw new RuntimeException('Could not update AI Notifications settings revision.');
+		}
+
+		if ($statement->rowCount() !== 1) {
+			$this->pdo->rollBack();
+			return null;
+		}
+
+		foreach ($settings as $key => $value) {
+			$this->writeSetting($key, $value, overwrite: true);
+		}
+
+		if (!$this->pdo->commit()) {
+			throw new RuntimeException('Could not commit AI Notifications settings.');
+		}
+
+		return $nextRevision;
+	} catch (Throwable $e) {
+		if ($this->pdo->inTransaction()) {
+			$this->pdo->rollBack();
+		}
+		throw $e;
+	}
+}
+
+/** Save one runtime value, without rewriting other settings. */
+public function setSetting(string $key, mixed $value): void {
+	if ($key === '' || str_starts_with($key, '__')) {
+		throw new InvalidArgumentException('Invalid AI Notifications setting key.');
+	}
+	$this->writeSetting($key, $value, overwrite: true);
+}
+
+private function writeSetting(string $key, mixed $value, bool $overwrite): void {
+	$sql = <<<'SQL'
+		INSERT INTO `_ai_notifications_settings` (setting_key, setting_value)
+		VALUES (:setting_key, :setting_value)
+		SQL;
+
+	if ($this->pdo->dbType() === 'mysql') {
+		$sql .= $overwrite
+			? ' ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
+			: ' ON DUPLICATE KEY UPDATE setting_key = setting_key';
+	} else {
+		$sql .= $overwrite
+			? ' ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value'
+			: ' ON CONFLICT (setting_key) DO NOTHING';
+	}
+
+	$statement = $this->pdo->prepare($sql);
+	if (
+		$statement === false ||
+		!$statement->execute([
+			':setting_key' => $key,
+			':setting_value' => $this->encodeSetting($value),
+		])
+	) {
+		$error = $statement === false ? $this->pdo->errorInfo() : $statement->errorInfo();
+		throw new RuntimeException(
+			'Could not write an AI Notifications setting: ' . json_encode($error)
+		);
+	}
+}
+
+private function encodeSetting(mixed $value): string {
+	return json_encode(
+		$value,
+		JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+	);
+}
+
+private function decodeSetting(string $value): mixed {
+	try {
+		return json_decode($value, true, 512, JSON_THROW_ON_ERROR);
+	} catch (JsonException $e) {
+		throw new RuntimeException('Invalid AI Notifications setting data.', 0, $e);
+	}
+}
 
 	public function enqueue(int $feedId, string $guid, bool $isUpdate = false, ?int $publishedAt = null): void {
 		$statement = $this->pdo->prepare(<<<'SQL'

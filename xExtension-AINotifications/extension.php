@@ -24,6 +24,11 @@ final class AINotificationsExtension extends Minz_Extension {
 	private const DEFAULT_NTFY_TITLE_TEMPLATE = '{source} - {title}';
 	private const DEFAULT_NTFY_TEMPLATE = "{content}";
 
+	private const DB_SCHEMA_VERSION = 7;
+
+	/** @var array<string,mixed>|null */
+	private ?array $settingsCache = null;
+
 	public static function feedbackSignature(
 		string $username,
 		int $feedId,
@@ -55,8 +60,19 @@ final class AINotificationsExtension extends Minz_Extension {
 	#[\Override]
 	public function init(): void {
 		parent::init();
-		$this->ensureDefaults();
+
 		$this->schemaReady = $this->ensureSchema();
+		if ($this->schemaReady) {
+			try {
+				$db = new AINotificationsDatabase();
+				$db->initializeSettings($this->legacySettingsFromConfig(), self::settingsDefaults());
+				$this->settingsCache = $db->getSettings();
+			} catch (Throwable $e) {
+				$this->schemaReady = false;
+				Minz_Log::error('AI Notifications settings initialization failed: ' . $e->getMessage());
+			}
+		}
+
 		$this->registerHook(Minz_HookType::EntryBeforeAdd, $this->queueArticle(...), 10);
 		$this->registerHook(Minz_HookType::EntryBeforeUpdate, $this->queueUpdatedArticle(...), 10);
 		$this->registerHook(Minz_HookType::FreshrssUserMaintenance, $this->processQueue(...));
@@ -70,7 +86,9 @@ final class AINotificationsExtension extends Minz_Extension {
 			$db = new AINotificationsDatabase();
 			$ok = $db->installSchema();
 			if ($ok) {
-				$this->setUserConfigurationValue('db_schema_version', 6);
+				$db->initializeSettings($this->legacySettingsFromConfig(), self::settingsDefaults());
+				$this->settingsCache = $db->getSettings();
+				$this->setUserConfigurationValue('db_schema_version', self::DB_SCHEMA_VERSION);
 			}
 			return $ok ? true : 'Could not create AI Notifications database tables. Check the FreshRSS log.';
 		} catch (Throwable $e) {
@@ -78,7 +96,6 @@ final class AINotificationsExtension extends Minz_Extension {
 			return 'Could not initialize AI Notifications storage: ' . $e->getMessage();
 		}
 	}
-
 	#[\Override]
 	public function handleConfigureAction(): void {
 		$ntfyFeedback = trim(Minz_Request::paramString('ntfy_feedback', plaintext: true));
@@ -89,7 +106,7 @@ final class AINotificationsExtension extends Minz_Extension {
 				$guid = Minz_Request::paramString('ntfy_feedback_guid', plaintext: true);
 				$entryId = Minz_Request::paramString('ntfy_feedback_entry_id', plaintext: true);
 				$signature = Minz_Request::paramString('ntfy_feedback_signature', plaintext: true);
-				$secret = $this->getUserConfigurationString('ntfy_feedback_secret') ?? '';
+				$secret = $this->getSettingString('ntfy_feedback_secret') ?? '';
 
 				if (
 					$username === '' ||
@@ -252,58 +269,85 @@ final class AINotificationsExtension extends Minz_Extension {
 				return;
 			}
 
-			$this->setUserConfigurationValue('api_url', $apiUrl);
-			$this->setUserConfigurationValue('api_key', $apiKey);
-			$this->setUserConfigurationValue('model', $model !== '' ? $model : self::DEFAULT_MODEL);
-			$this->setUserConfigurationValue('timeout', $timeout);
-			$this->setUserConfigurationValue('fallback_enabled', $fallbackEnabled);
-			$this->setUserConfigurationValue('fallback_api_url', $fallbackUrl);
-			$this->setUserConfigurationValue('fallback_api_key', $fallbackKey);
-			$this->setUserConfigurationValue('fallback_model', $fallbackModel);
-			$this->setUserConfigurationValue('fallback_timeout', $fallbackTimeout);
-			$this->setUserConfigurationValue('interests', $interests);
-			$this->setUserConfigurationValue('system_prompt', $systemPrompt);
-			$this->setUserConfigurationValue('avoid', $avoid);
-			$this->setUserConfigurationValue('threshold', $threshold);
-			$this->setUserConfigurationValue('ignore_auto_read', $ignoreAutoRead);
-			$this->setUserConfigurationValue('max_content_length', $maxContentLength);
-			$this->setUserConfigurationValue('max_article_age_hours', $maxArticleAgeHours);
-			$this->setUserConfigurationValue('feedback_max_age_days', $feedbackMaxAgeDays);
-			$this->setUserConfigurationValue('batch_size', $batchSize);
-			$this->setUserConfigurationValue('max_queue_size', $maxQueueSize);
-			$this->setUserConfigurationValue('enable_tags', Minz_Request::paramBoolean('enable_tags'));
-			$this->setUserConfigurationValue('feed_selection_mode', Minz_Request::paramString('feed_selection_mode', plaintext: true) === 'include' ? 'include' : 'exclude');
-			$this->setUserConfigurationValue('ntfy_enabled', $ntfyEnabled);
-			$this->setUserConfigurationValue('ntfy_ignore_updated', $ntfyIgnoreUpdated);
-			$this->setUserConfigurationValue('ntfy_server_url', $ntfyServerUrl);
-			$this->setUserConfigurationValue('ntfy_topic', $ntfyTopic);
-			$this->setUserConfigurationValue('ntfy_token', $ntfyToken);
-			$this->setUserConfigurationValue('ntfy_include_icon', $ntfyIncludeIcon);
-			$this->setUserConfigurationValue('ntfy_title_template', $ntfyTitleTemplate);
-			$this->setUserConfigurationValue('ntfy_template', $ntfyTemplate);
-			$this->setUserConfigurationValue('ntfy_click_enabled', $ntfyClickEnabled);
-			$this->setUserConfigurationValue('ntfy_click_target', $ntfyClickTarget);
-			$this->setUserConfigurationValue('ntfy_left_button_enabled', $ntfyLeftButtonEnabled);
-			$this->setUserConfigurationValue('ntfy_left_button_action', $ntfyLeftButtonAction);
-			$this->setUserConfigurationValue('ntfy_right_button_enabled', $ntfyRightButtonEnabled);
-			$this->setUserConfigurationValue('ntfy_right_button_action', $ntfyRightButtonAction);
-			$this->setUserConfigurationValue('webhook_enabled', $webhookEnabled);
-			$this->setUserConfigurationValue('webhook_ignore_updated', $webhookIgnoreUpdated);
-			$this->setUserConfigurationValue('webhook_url', $webhookUrl);
-			$this->setUserConfigurationValue('webhook_secret', $webhookSecret);
-			$this->setUserConfigurationValue('primary_cooldown_until', 0);
-			$this->setUserConfigurationValue('queue_pause_until', 0);
-
 			$selectionJson = Minz_Request::paramString('feed_selection_json', plaintext: true);
 			$selection = json_decode($selectionJson, true);
+
+			$settings = [
+				'api_url' => $apiUrl,
+				'api_key' => $apiKey,
+				'model' => $model !== '' ? $model : self::DEFAULT_MODEL,
+				'timeout' => $timeout,
+				'fallback_enabled' => $fallbackEnabled,
+				'fallback_api_url' => $fallbackUrl,
+				'fallback_api_key' => $fallbackKey,
+				'fallback_model' => $fallbackModel,
+				'fallback_timeout' => $fallbackTimeout,
+				'interests' => $interests,
+				'system_prompt' => $systemPrompt,
+				'avoid' => $avoid,
+				'threshold' => $threshold,
+				'ignore_auto_read' => $ignoreAutoRead,
+				'max_content_length' => $maxContentLength,
+				'max_article_age_hours' => $maxArticleAgeHours,
+				'feedback_max_age_days' => $feedbackMaxAgeDays,
+				'batch_size' => $batchSize,
+				'max_queue_size' => $maxQueueSize,
+				'enable_tags' => Minz_Request::paramBoolean('enable_tags'),
+				'feed_selection_mode' => Minz_Request::paramString('feed_selection_mode', plaintext: true) === 'include'
+					? 'include'
+					: 'exclude',
+				'ntfy_enabled' => $ntfyEnabled,
+				'ntfy_ignore_updated' => $ntfyIgnoreUpdated,
+				'ntfy_server_url' => $ntfyServerUrl,
+				'ntfy_topic' => $ntfyTopic,
+				'ntfy_token' => $ntfyToken,
+				'ntfy_include_icon' => $ntfyIncludeIcon,
+				'ntfy_title_template' => $ntfyTitleTemplate,
+				'ntfy_template' => $ntfyTemplate,
+				'ntfy_click_enabled' => $ntfyClickEnabled,
+				'ntfy_click_target' => $ntfyClickTarget,
+				'ntfy_left_button_enabled' => $ntfyLeftButtonEnabled,
+				'ntfy_left_button_action' => $ntfyLeftButtonAction,
+				'ntfy_right_button_enabled' => $ntfyRightButtonEnabled,
+				'ntfy_right_button_action' => $ntfyRightButtonAction,
+				'webhook_enabled' => $webhookEnabled,
+				'webhook_ignore_updated' => $webhookIgnoreUpdated,
+				'webhook_url' => $webhookUrl,
+				'webhook_secret' => $webhookSecret,
+				'primary_cooldown_until' => 0,
+				'queue_pause_until' => 0,
+			];
+
 			if (is_array($selection)) {
-				$this->setUserConfigurationValue('feed_selection', json_encode($this->sanitizeFeedSelection($selection), JSON_UNESCAPED_SLASHES));
+				$settings['feed_selection'] = json_encode(
+					$this->sanitizeFeedSelection($selection),
+					JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
+				);
 			}
 
-			Minz_Request::good('AI Notifications settings saved.', $this->configureRedirect());
-		}
+			try {
+				if (!$this->schemaReady) {
+					throw new RuntimeException('The AI Notifications settings database is unavailable.');
+				}
 
-		$this->ensureDefaults();
+				$revision = $this->saveSettings($settings, Minz_Request::paramInt('settings_revision'));
+				if ($revision === null) {
+					Minz_Request::bad(
+						'These settings changed in another open page. Reload this page before saving again.',
+						$this->configureRedirect()
+					);
+					return;
+				}
+
+				Minz_Request::good('AI Notifications settings saved.', $this->configureRedirect());
+			} catch (Throwable $e) {
+				Minz_Log::error('AI Notifications could not save settings: ' . $e->getMessage());
+				Minz_Request::bad(
+					'Could not save AI Notifications settings to the database. Check the FreshRSS log.',
+					$this->configureRedirect()
+				);
+			}
+		}
 	}
 
 	private function handleProviderTest(string $which): void {
@@ -442,13 +486,14 @@ final class AINotificationsExtension extends Minz_Extension {
 	}
 
 	private function ensureSchema(): bool {
-		if (($this->getUserConfigurationInt('db_schema_version') ?? 0) >= 6) {
+		if (($this->getUserConfigurationInt('db_schema_version') ?? 0) >= self::DB_SCHEMA_VERSION) {
 			return true;
 		}
+
 		try {
 			$ok = (new AINotificationsDatabase())->installSchema();
 			if ($ok) {
-				$this->setUserConfigurationValue('db_schema_version', 6);
+				$this->setUserConfigurationValue('db_schema_version', self::DB_SCHEMA_VERSION);
 			}
 			return $ok;
 		} catch (Throwable $e) {
@@ -457,24 +502,39 @@ final class AINotificationsExtension extends Minz_Extension {
 		}
 	}
 
-	private function ensureDefaults(): void {
-		$defaults = [
-			'api_url' => '', 'api_key' => '', 'model' => self::DEFAULT_MODEL,
-			'fallback_enabled' => false, 'fallback_api_url' => '', 'fallback_api_key' => '',
-			'fallback_model' => '', 'fallback_timeout' => self::DEFAULT_TIMEOUT,
+	/** @return array<string,mixed> */
+	public static function settingsDefaults(): array {
+		return [
+			'api_url' => '',
+			'api_key' => '',
+			'model' => self::DEFAULT_MODEL,
+			'fallback_enabled' => false,
+			'fallback_api_url' => '',
+			'fallback_api_key' => '',
+			'fallback_model' => '',
+			'fallback_timeout' => self::DEFAULT_TIMEOUT,
 			'primary_cooldown_until' => 0,
 			'queue_pause_until' => 0,
-			'interests' => '', 'avoid' => '', 'system_prompt' => '', 'threshold' => 8, 'ignore_auto_read' => true,
+			'interests' => '',
+			'avoid' => '',
+			'system_prompt' => '',
+			'threshold' => 8,
+			'ignore_auto_read' => true,
 			'max_content_length' => self::DEFAULT_MAX_CONTENT_LENGTH,
 			'max_article_age_hours' => self::DEFAULT_MAX_ARTICLE_AGE_HOURS,
 			'feedback_max_age_days' => self::DEFAULT_FEEDBACK_MAX_AGE_DAYS,
-			'batch_size' => self::DEFAULT_BATCH_SIZE, 'timeout' => self::DEFAULT_TIMEOUT,
+			'batch_size' => self::DEFAULT_BATCH_SIZE,
+			'timeout' => self::DEFAULT_TIMEOUT,
 			'max_queue_size' => self::DEFAULT_MAX_QUEUE_SIZE,
-			'enable_tags' => true, 'feed_selection_mode' => 'exclude',
+			'enable_tags' => true,
+			'feed_selection_mode' => 'exclude',
 			'feed_selection' => '{"categories":{},"feeds":{}}',
-			'ntfy_enabled' => false, 'ntfy_server_url' => self::DEFAULT_NTFY_SERVER_URL,
+			'ntfy_enabled' => false,
+			'ntfy_server_url' => self::DEFAULT_NTFY_SERVER_URL,
 			'ntfy_ignore_updated' => false,
-			'ntfy_topic' => '', 'ntfy_token' => '', 'ntfy_template' => self::DEFAULT_NTFY_TEMPLATE,
+			'ntfy_topic' => '',
+			'ntfy_token' => '',
+			'ntfy_template' => self::DEFAULT_NTFY_TEMPLATE,
 			'ntfy_include_icon' => true,
 			'ntfy_title_template' => self::DEFAULT_NTFY_TITLE_TEMPLATE,
 			'ntfy_click_enabled' => true,
@@ -489,18 +549,71 @@ final class AINotificationsExtension extends Minz_Extension {
 			'webhook_url' => '',
 			'webhook_secret' => '',
 		];
-		foreach ($defaults as $key => $value) {
-			if ($this->getUserConfigurationValue($key) === null) {
-				$this->setUserConfigurationValue($key, $value);
-			}
+	}
+
+	/** @return array<string,mixed> */
+	private function legacySettingsFromConfig(): array {
+		$extensions = FreshRSS_Context::userConf()->extensions;
+		$legacy = is_array($extensions) ? ($extensions[$this->getName()] ?? null) : null;
+		return is_array($legacy) ? $legacy : [];
+	}
+
+	public function setClassifierConfigValue(string $key, mixed $value): void {
+		if (!$this->schemaReady) {
+			throw new RuntimeException('The AI Notifications settings database is unavailable.');
 		}
+
+		$db = new AINotificationsDatabase();
+		$db->setSetting($key, $value);
+
+		$this->settingsCache ??= $db->getSettings();
+		$this->settingsCache[$key] = $value;
 	}
 
-	public function setClassifierConfigValue(string $key, mixed $value): void
-	{
-		$this->setUserConfigurationValue($key, $value);
+	public function getSettingValue(string $key, mixed $default = null): mixed {
+		if (!$this->schemaReady) {
+			return $this->getUserConfigurationValue($key, $default);
+		}
+
+		$this->settingsCache ??= (new AINotificationsDatabase())->getSettings();
+		return array_key_exists($key, $this->settingsCache)
+			? $this->settingsCache[$key]
+			: $default;
 	}
 
+	public function getSettingString(string $key): ?string {
+		$value = $this->getSettingValue($key);
+		return is_string($value) ? $value : null;
+	}
+
+	public function getSettingInt(string $key): ?int {
+		$value = $this->getSettingValue($key);
+		return is_numeric($value) ? (int)$value : null;
+	}
+
+	public function getSettingBool(string $key): ?bool {
+		$value = $this->getSettingValue($key);
+		return is_bool($value) ? $value : null;
+	}
+
+	public function getSettingsRevision(): int {
+		return $this->getSettingInt('__meta_settings_revision') ?? 0;
+	}
+
+	/** @param array<string,mixed> $settings */
+	private function saveSettings(array $settings, int $expectedRevision): ?int {
+		if (!$this->schemaReady) {
+			throw new RuntimeException('The AI Notifications settings database is unavailable.');
+		}
+
+		$revision = (new AINotificationsDatabase())->saveSettings($settings, $expectedRevision);
+		if ($revision !== null) {
+			$this->settingsCache ??= [];
+			$this->settingsCache = array_merge($this->settingsCache, $settings);
+			$this->settingsCache['__meta_settings_revision'] = $revision;
+		}
+		return $revision;
+	}
 	/** @return list<array{id:int,name:string,feeds:list<array{id:int,name:string}>}> */
 	public function getFeedSelectionGroups(): array {
 		$groups = [];
@@ -521,7 +634,7 @@ final class AINotificationsExtension extends Minz_Extension {
 
 	/** @return array{categories:array<string,bool>,feeds:array<string,bool>} */
 	public function getFeedSelectionRules(): array {
-		$raw = $this->getUserConfigurationString('feed_selection') ?? '';
+		$raw = $this->getSettingString('feed_selection') ?? '';
 		$decoded = json_decode($raw, true);
 		return $this->sanitizeFeedSelection(is_array($decoded) ? $decoded : []);
 	}
@@ -558,7 +671,7 @@ final class AINotificationsExtension extends Minz_Extension {
 
 	private function shouldProcessFeed(int $feedId, int $categoryId): bool {
 		$selected = $this->feedIsSelected($feedId, $categoryId);
-		$mode = $this->getUserConfigurationString('feed_selection_mode') ?? 'exclude';
+		$mode = $this->getSettingString('feed_selection_mode') ?? 'exclude';
 		return $mode === 'include' ? $selected : !$selected;
 	}
 
@@ -567,7 +680,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			1,
 			min(
 				8760,
-				$this->getUserConfigurationInt('max_article_age_hours') ?? self::DEFAULT_MAX_ARTICLE_AGE_HOURS
+				$this->getSettingInt('max_article_age_hours') ?? self::DEFAULT_MAX_ARTICLE_AGE_HOURS
 			)
 		);
 
@@ -576,7 +689,7 @@ final class AINotificationsExtension extends Minz_Extension {
 	}
 
 	private function shouldIgnoreAutoRead(FreshRSS_Entry $entry): bool {
-		return ($this->getUserConfigurationBool('ignore_auto_read') ?? true) &&
+		return ($this->getSettingBool('ignore_auto_read') ?? true) &&
 			$entry->isRead() === true;
 	}
 
@@ -651,14 +764,14 @@ final class AINotificationsExtension extends Minz_Extension {
 
 	private function shouldReprocessUpdatedArticle(): bool {
 		$ntfyWantsUpdates =
-			($this->getUserConfigurationBool('ntfy_enabled') ?? false) &&
-			trim($this->getUserConfigurationString('ntfy_topic') ?? '') !== '' &&
-			!($this->getUserConfigurationBool('ntfy_ignore_updated') ?? false);
+			($this->getSettingBool('ntfy_enabled') ?? false) &&
+			trim($this->getSettingString('ntfy_topic') ?? '') !== '' &&
+			!($this->getSettingBool('ntfy_ignore_updated') ?? false);
 
 		$webhookWantsUpdates =
-			($this->getUserConfigurationBool('webhook_enabled') ?? false) &&
-			trim($this->getUserConfigurationString('webhook_url') ?? '') !== '' &&
-			!($this->getUserConfigurationBool('webhook_ignore_updated') ?? true);
+			($this->getSettingBool('webhook_enabled') ?? false) &&
+			trim($this->getSettingString('webhook_url') ?? '') !== '' &&
+			!($this->getSettingBool('webhook_ignore_updated') ?? true);
 
 		return $ntfyWantsUpdates || $webhookWantsUpdates;
 	}
@@ -680,7 +793,7 @@ final class AINotificationsExtension extends Minz_Extension {
 				1,
 				min(
 					8760,
-					$this->getUserConfigurationInt('max_article_age_hours') ?? self::DEFAULT_MAX_ARTICLE_AGE_HOURS
+					$this->getSettingInt('max_article_age_hours') ?? self::DEFAULT_MAX_ARTICLE_AGE_HOURS
 				)
 			);
 			$db->expireAgedJobs(time() - ($maxAgeHours * 3600));
@@ -689,7 +802,7 @@ final class AINotificationsExtension extends Minz_Extension {
 				1,
 				min(
 					1000,
-					$this->getUserConfigurationInt('max_queue_size') ?? self::DEFAULT_MAX_QUEUE_SIZE
+					$this->getSettingInt('max_queue_size') ?? self::DEFAULT_MAX_QUEUE_SIZE
 				)
 			);
 			$trimmedJobs = $db->trimPendingQueue($maxQueueSize);
@@ -701,12 +814,12 @@ final class AINotificationsExtension extends Minz_Extension {
 				));
 			}
 
-			$queuePauseUntil = $this->getUserConfigurationInt('queue_pause_until') ?? 0;
+			$queuePauseUntil = $this->getSettingInt('queue_pause_until') ?? 0;
 			if ($queuePauseUntil > time()) {
 				return;
 			}
 			if ($queuePauseUntil !== 0) {
-				$this->setUserConfigurationValue('queue_pause_until', 0);
+				$this->setClassifierConfigValue('queue_pause_until', 0);
 			}
 
 			if (!$this->isReadyForClassification()) {
@@ -715,7 +828,7 @@ final class AINotificationsExtension extends Minz_Extension {
 
 			$maxJobsPerRun = max(
 				1,
-				min(20, $this->getUserConfigurationInt('batch_size') ?? self::DEFAULT_BATCH_SIZE)
+				min(20, $this->getSettingInt('batch_size') ?? self::DEFAULT_BATCH_SIZE)
 			);
 			$remainingJobs = $maxJobsPerRun - self::$jobsClaimedThisRequest;
 			if ($remainingJobs <= 0) {
@@ -778,7 +891,7 @@ final class AINotificationsExtension extends Minz_Extension {
 									array_slice($jobs, $jobIndex)
 								);
 
-								$this->setUserConfigurationValue('queue_pause_until', $retryAt);
+								$this->setClassifierConfigValue('queue_pause_until', $retryAt);
 								$db->deferClaimedJobs(
 									$remainingJobIds,
 									$failure['request_sent'] ? (int)$job['id'] : null,
@@ -810,13 +923,13 @@ final class AINotificationsExtension extends Minz_Extension {
 							continue;
 						}
 
-						$threshold = $this->getUserConfigurationInt('threshold') ?? 8;
+						$threshold = $this->getSettingInt('threshold') ?? 8;
 						$db->saveResult($entry, $result, $threshold);
 						$db->complete((int)$job['id']);
 
 						$aboveThreshold = $result['score'] >= $threshold;
-						$ntfyIgnoresUpdates = $this->getUserConfigurationBool('ntfy_ignore_updated') ?? false;
-						$webhookIgnoresUpdates = $this->getUserConfigurationBool('webhook_ignore_updated') ?? true;
+						$ntfyIgnoresUpdates = $this->getSettingBool('ntfy_ignore_updated') ?? false;
+						$webhookIgnoresUpdates = $this->getSettingBool('webhook_ignore_updated') ?? true;
 
 						if (!$isUpdate || !$ntfyIgnoresUpdates) {
 							if ($aboveThreshold) {
@@ -897,8 +1010,8 @@ final class AINotificationsExtension extends Minz_Extension {
 	}
 
 	private function isReadyForClassification(): bool {
-		return trim($this->getUserConfigurationString('api_url') ?? '') !== '' &&
-			trim($this->getUserConfigurationString('interests') ?? '') !== '';
+		return trim($this->getSettingString('api_url') ?? '') !== '' &&
+			trim($this->getSettingString('interests') ?? '') !== '';
 	}
 
 	/** @param array{score:int,topics:list<string>,reason:string,interest_matches:list<string>,provider:string,model:string} $result */
@@ -907,7 +1020,7 @@ final class AINotificationsExtension extends Minz_Extension {
 			'score' => $result['score'], 'topics' => $result['topics'],
 			'reason' => $result['reason'], 'classified_at' => date(DATE_ATOM),
 		]);
-		if (!($this->getUserConfigurationBool('enable_tags') ?? true)) {
+		if (!($this->getSettingBool('enable_tags') ?? true)) {
 			return;
 		}
 		$tags = array_values(array_filter(
@@ -920,7 +1033,7 @@ final class AINotificationsExtension extends Minz_Extension {
 				$tags[] = htmlspecialchars(self::TAG_PREFIX . $topic, ENT_COMPAT, 'UTF-8');
 			}
 		}
-		$threshold = $this->getUserConfigurationInt('threshold') ?? 8;
+		$threshold = $this->getSettingInt('threshold') ?? 8;
 		if ($result['score'] >= $threshold) {
 			$tags[] = self::TAG_PREFIX . 'Notify';
 		}

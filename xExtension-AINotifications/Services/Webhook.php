@@ -22,11 +22,11 @@ final class AINotificationsWebhook {
 	 * @param array{score:int,topics:list<string>,reason:string,interest_matches:list<string>,provider:string,model:string} $classification
 	 */
 	private function sendConfigured(FreshRSS_Entry $entry, array $classification, int $threshold, bool $isUpdate): void {
-		if (!($this->extension->getUserConfigurationBool('webhook_enabled') ?? false)) {
+		if (!($this->extension->getSettingBool('webhook_enabled') ?? false)) {
 			return;
 		}
 
-		$url = trim($this->extension->getUserConfigurationString('webhook_url') ?? '');
+		$url = trim($this->extension->getSettingString('webhook_url') ?? '');
 		if ($url === '') {
 			return;
 		}
@@ -63,7 +63,7 @@ final class AINotificationsWebhook {
 			'Accept: application/json',
 		];
 
-		$secret = trim($this->extension->getUserConfigurationString('webhook_secret') ?? '');
+		$secret = trim($this->extension->getSettingString('webhook_secret') ?? '');
 		if ($secret !== '') {
 			$headers[] = 'X-FreshRSS-Pass: ' . $secret;
 		}
@@ -103,7 +103,7 @@ final class AINotificationsWebhook {
 	/** @return array{endpoint:string,method:string,actions:array<string,array<string,mixed>>}|null */
 	private function feedbackPayload(FreshRSS_Entry $entry): ?array {
 		$username = Minz_User::name() ?? '';
-		$secret = $this->extension->getUserConfigurationString('ntfy_feedback_secret') ?? '';
+		$secret = $this->extension->getSettingString('ntfy_feedback_secret') ?? '';
 		$feedId = $entry->feedId();
 		$guid = $entry->guid();
 

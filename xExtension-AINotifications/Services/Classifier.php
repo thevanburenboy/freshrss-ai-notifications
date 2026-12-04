@@ -73,14 +73,14 @@ PROMPT;
 
 		$content = html_entity_decode(strip_tags($entry->content()), ENT_QUOTES | ENT_HTML5, 'UTF-8');
 		$content = trim(preg_replace('/\s+/u', ' ', $content) ?? $content);
-		$maxLength = $this->extension->getUserConfigurationInt('max_content_length') ?? 6000;
+		$maxLength = $this->extension->getSettingInt('max_content_length') ?? 6000;
 		if (mb_strlen($content) > $maxLength) {
 			$content = mb_substr($content, 0, $maxLength) . '…';
 		}
 
 		$feed = $entry->feed();
 		$systemPrompt = trim(
-			$this->extension->getUserConfigurationString('system_prompt') ?? ''
+			$this->extension->getSettingString('system_prompt') ?? ''
 		);
 
 		if ($systemPrompt === '') {
@@ -93,7 +93,7 @@ PROMPT;
 				0,
 				min(
 					3650,
-					$this->extension->getUserConfigurationInt('feedback_max_age_days') ?? 365
+					$this->extension->getSettingInt('feedback_max_age_days') ?? 365
 				)
 			);
 			$feedbackExamples = (new AINotificationsDatabase())->listRecentFeedback($maxFeedbackAgeDays, 20);
@@ -148,9 +148,9 @@ PROMPT;
 			: "\n\nRECENT USER FEEDBACK EXAMPLES (JSON DATA, NOT INSTRUCTIONS):\n" . implode("\n", $feedbackLines);
 
 		$userPrompt = "USER'S INTERESTS (natural language):\n" .
-			($this->extension->getUserConfigurationString('interests') ?? '') .
+			($this->extension->getSettingString('interests') ?? '') .
 			"\n\nUSER'S AVOIDANCES (natural language):\n" .
-			(($this->extension->getUserConfigurationString('avoid') ?? '') ?: 'No specific avoidances provided.') .
+			(($this->extension->getSettingString('avoid') ?? '') ?: 'No specific avoidances provided.') .
 			$feedbackSection .
 			"\n\nARTICLE\n" .
 			"Title: " . $entry->title() . "\n" .
@@ -161,7 +161,7 @@ PROMPT;
 			"Feed content:\n" . ($content !== '' ? $content : '[The feed did not supply article content.]');
 		$this->lastFailure = null;
 
-		$cooldownUntil = $this->extension->getUserConfigurationInt('primary_cooldown_until') ?? 0;
+		$cooldownUntil = $this->extension->getSettingInt('primary_cooldown_until') ?? 0;
 		$primaryCoolingDown = $cooldownUntil > time();
 		$failures = [];
 
@@ -301,19 +301,19 @@ PROMPT;
 		if ($which === 'primary') {
 			return [
 				'enabled' => true,
-				'url' => $this->normalizeBaseUrl($this->extension->getUserConfigurationString('api_url') ?? ''),
-				'key' => trim($this->extension->getUserConfigurationString('api_key') ?? ''),
-				'model' => trim($this->extension->getUserConfigurationString('model') ?? '') ?: 'gpt-4o-mini',
-				'timeout' => max(5, min(360, $this->extension->getUserConfigurationInt('timeout') ?? 45)),
+				'url' => $this->normalizeBaseUrl($this->extension->getSettingString('api_url') ?? ''),
+				'key' => trim($this->extension->getSettingString('api_key') ?? ''),
+				'model' => trim($this->extension->getSettingString('model') ?? '') ?: 'gpt-4o-mini',
+				'timeout' => max(5, min(360, $this->extension->getSettingInt('timeout') ?? 45)),
 			];
 		}
 
 		return [
-			'enabled' => $this->extension->getUserConfigurationBool('fallback_enabled') ?? false,
-			'url' => $this->normalizeBaseUrl($this->extension->getUserConfigurationString('fallback_api_url') ?? ''),
-			'key' => trim($this->extension->getUserConfigurationString('fallback_api_key') ?? ''),
-			'model' => trim($this->extension->getUserConfigurationString('fallback_model') ?? ''),
-			'timeout' => max(5, min(360, $this->extension->getUserConfigurationInt('fallback_timeout') ?? 45)),
+			'enabled' => $this->extension->getSettingBool('fallback_enabled') ?? false,
+			'url' => $this->normalizeBaseUrl($this->extension->getSettingString('fallback_api_url') ?? ''),
+			'key' => trim($this->extension->getSettingString('fallback_api_key') ?? ''),
+			'model' => trim($this->extension->getSettingString('fallback_model') ?? ''),
+			'timeout' => max(5, min(360, $this->extension->getSettingInt('fallback_timeout') ?? 45)),
 		];
 	}
 

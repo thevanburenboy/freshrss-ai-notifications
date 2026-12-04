@@ -22,21 +22,21 @@ final class AINotificationsNtfy {
 
 	public function delete(FreshRSS_Entry $entry): void {
 		try {
-			if (!($this->extension->getUserConfigurationBool('ntfy_enabled') ?? false)) {
+			if (!($this->extension->getSettingBool('ntfy_enabled') ?? false)) {
 				return;
 			}
 
-			$topic = trim($this->extension->getUserConfigurationString('ntfy_topic') ?? '');
+			$topic = trim($this->extension->getSettingString('ntfy_topic') ?? '');
 			if ($topic === '') {
 				return;
 			}
 
 			$serverUrl = rtrim(
-				trim($this->extension->getUserConfigurationString('ntfy_server_url') ?? self::DEFAULT_SERVER_URL),
+				trim($this->extension->getSettingString('ntfy_server_url') ?? self::DEFAULT_SERVER_URL),
 				'/'
 			);
 			$headers = ['Accept: application/json'];
-			$token = trim($this->extension->getUserConfigurationString('ntfy_token') ?? '');
+			$token = trim($this->extension->getSettingString('ntfy_token') ?? '');
 			if ($token !== '') {
 				$headers[] = 'Authorization: Bearer ' . $token;
 			}
@@ -75,20 +75,20 @@ final class AINotificationsNtfy {
 	}
 
 	private function sendConfigured(FreshRSS_Entry $entry): void {
-		if (!($this->extension->getUserConfigurationBool('ntfy_enabled') ?? false)) {
+		if (!($this->extension->getSettingBool('ntfy_enabled') ?? false)) {
 			return;
 		}
 
-		$topic = trim($this->extension->getUserConfigurationString('ntfy_topic') ?? '');
+		$topic = trim($this->extension->getSettingString('ntfy_topic') ?? '');
 		if ($topic === '') {
 			return;
 		}
 
 		$serverUrl = rtrim(
-			trim($this->extension->getUserConfigurationString('ntfy_server_url') ?? self::DEFAULT_SERVER_URL),
+			trim($this->extension->getSettingString('ntfy_server_url') ?? self::DEFAULT_SERVER_URL),
 			'/'
 		);
-		$template = $this->extension->getUserConfigurationString('ntfy_template') ?? self::DEFAULT_TEMPLATE;
+		$template = $this->extension->getSettingString('ntfy_template') ?? self::DEFAULT_TEMPLATE;
 		$message = $this->renderTemplate($template, $entry);
 		if ($message === '') {
 			return;
@@ -97,15 +97,15 @@ final class AINotificationsNtfy {
 			$message = mb_strcut($message, 0, self::MAX_MESSAGE_BYTES - 3, 'UTF-8') . '…';
 		}
 
-		$titleTemplate = $this->extension->getUserConfigurationString('ntfy_title_template')
+		$titleTemplate = $this->extension->getSettingString('ntfy_title_template')
 			?? self::DEFAULT_TITLE_TEMPLATE;
 		$notificationTitle = $this->renderTemplate($titleTemplate, $entry);
 		$notificationTitle = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $notificationTitle) ?? '';
 		$notificationTitle = trim($notificationTitle);
 
 		$clickUrl = '';
-		if ($this->extension->getUserConfigurationBool('ntfy_click_enabled') ?? true) {
-			$clickTarget = $this->extension->getUserConfigurationString('ntfy_click_target') ?? 'original';
+		if ($this->extension->getSettingBool('ntfy_click_enabled') ?? true) {
+			$clickTarget = $this->extension->getSettingString('ntfy_click_target') ?? 'original';
 			$clickUrl = $this->articleUrl($entry, $clickTarget);
 		}
 
@@ -118,7 +118,7 @@ final class AINotificationsNtfy {
 			'click' => $clickUrl,
 			'icon' => '',
 		];
-		if ($this->extension->getUserConfigurationBool('ntfy_include_icon') ?? true) {
+		if ($this->extension->getSettingBool('ntfy_include_icon') ?? true) {
 			$feed = $entry->feed();
 			$iconUrl = $feed?->favicon(absolute: true) ?? '';
 			if ($iconUrl !== '' && filter_var($iconUrl, FILTER_VALIDATE_URL) !== false) {
@@ -149,7 +149,7 @@ final class AINotificationsNtfy {
 			'Content-Type: application/json',
 			'Accept: application/json',
 		];
-		$token = trim($this->extension->getUserConfigurationString('ntfy_token') ?? '');
+		$token = trim($this->extension->getSettingString('ntfy_token') ?? '');
 		if ($token !== '') {
 			$headers[] = 'Authorization: Bearer ' . $token;
 		}
@@ -183,12 +183,12 @@ final class AINotificationsNtfy {
 	private function configuredActions(FreshRSS_Entry $entry, array $notification): array {
 		$slots = [
 			[
-				$this->extension->getUserConfigurationBool('ntfy_left_button_enabled') ?? false,
-				$this->extension->getUserConfigurationString('ntfy_left_button_action') ?? 'good',
+				$this->extension->getSettingBool('ntfy_left_button_enabled') ?? false,
+				$this->extension->getSettingString('ntfy_left_button_action') ?? 'good',
 			],
 			[
-				$this->extension->getUserConfigurationBool('ntfy_right_button_enabled') ?? false,
-				$this->extension->getUserConfigurationString('ntfy_right_button_action') ?? 'bad',
+				$this->extension->getSettingBool('ntfy_right_button_enabled') ?? false,
+				$this->extension->getSettingString('ntfy_right_button_action') ?? 'bad',
 			],
 		];
 
@@ -236,7 +236,7 @@ final class AINotificationsNtfy {
 	 */
 	private function feedbackAction(FreshRSS_Entry $entry, string $feedback, array $notification): ?array {
 		$username = Minz_User::name() ?? '';
-		$secret = $this->extension->getUserConfigurationString('ntfy_feedback_secret') ?? '';
+		$secret = $this->extension->getSettingString('ntfy_feedback_secret') ?? '';
 		if ($username === '' || $secret === '') {
 			return null;
 		}
