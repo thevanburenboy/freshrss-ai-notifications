@@ -237,6 +237,42 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 
+	<div class="form-group">
+		<label class="group-name" for="story_lookback_hours">Story and trend lookback (hours)</label>
+		<div class="group-controls">
+			<input
+				type="number"
+				name="story_lookback_hours"
+				id="story_lookback_hours"
+				min="1"
+				max="48"
+				value="<?= $this->getSettingInt('story_lookback_hours') ?? 4 ?>"
+			/>
+			<p class="help">
+				This window controls story matching, publisher counts, and repeat suppression.
+				Story clusters are deleted after twice this period of inactivity.
+			</p>
+		</div>
+	</div>
+
+	<div class="form-group">
+		<label class="group-name" for="trend_category_scope">Scope trend counts to category</label>
+		<div class="group-controls">
+			<input
+				type="checkbox"
+				name="trend_category_scope"
+				id="trend_category_scope"
+				value="1"
+				<?= ($this->getSettingBool('trend_category_scope') ?? false) ? 'checked' : '' ?>
+			/>
+			<p class="help">
+				When enabled, trend counts and the eligible publisher pool use only the current
+				article's FreshRSS category. Story matching and repeat suppression still work
+				across categories.
+			</p>
+		</div>
+	</div>
+
 	<details class="box" style="margin: .6em 0; padding: .6em; border: 1px solid var(--border-color, #888); border-radius: 5px;">
 		<summary style="cursor:pointer;"><strong>Basic ntfy notifications</strong></summary>
 	<div class="form-group">
@@ -477,6 +513,14 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 					? ' · Duplicate URL; delivery suppressed'
 					: ' · Duplicate URL; suppression disabled')
 				: '';
+			$baseScore = (int)($item['base_score'] ?? $item['score']);
+			$trendBonus = (int)($item['trend_bonus'] ?? 0);
+			$trendSources = (int)($item['trend_source_count'] ?? 0);
+			$trendPool = (int)($item['trend_pool_size'] ?? 0);
+			$suppressionReason = (string)($item['suppression_reason'] ?? '');
+			$wasNotified = (int)($item['was_notified'] ?? 0) === 1;
+			$coverageType = (string)($item['coverage_type'] ?? 'new_story');
+			$storyLabel = (string)($item['story_label'] ?? '');
 			$isAboveThreshold = (int)$item['score'] >= $currentThreshold;
 			$feedback = is_string($item['feedback'] ?? null) ? $item['feedback'] : '';
 			$feedbackLabel = match ($feedback) {
@@ -492,9 +536,22 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 			<div style="margin:.8em 0; padding:.7em; border:1px solid var(--border-color, #888); border-radius:5px;">
 				<div style="display:flex; flex-wrap:wrap; gap:.5em; align-items:center;">
 					<strong><?php if ($safeLink !== ''): ?><a href="<?= $escape($safeLink) ?>" target="_blank" rel="noopener noreferrer"><?= $escape($title) ?></a><?php else: ?><?= $escape($title) ?><?php endif; ?></strong>
-					<span class="help">Score: <?= (int)$item['score'] ?>/10 · <?= $isAboveThreshold ? 'Selected' : 'Not selected' ?><?= $duplicateStatus ?></span>
+					<span class="help">
+						Score: <?= (int)$item['score'] ?>/10
+						(base <?= $baseScore ?><?= $trendBonus > 0
+							? sprintf(' + trend %d from %d/%d publishers', $trendBonus, $trendSources, $trendPool)
+							: '' ?>)
+						· <?= $isAboveThreshold ? 'Above threshold' : 'Below threshold' ?>
+						· <?= $wasNotified ? 'Delivered' : ($suppressionReason !== ''
+							? 'Suppressed: ' . $suppressionReason
+							: 'No successful delivery recorded') ?>
+						<?= $duplicateStatus ?>
+					</span>
 				</div>
 				<p class="help"><?= $escape((string)($item['feed_name'] ?? '')) ?> · <?= $escape((string)$item['model']) ?> (<?= $escape((string)$item['provider']) ?>)</p>
+				<?php if ($storyLabel !== ''): ?>
+					<p class="help">Story: <?= $escape($storyLabel) ?> · <?= $escape($coverageType) ?></p>
+				<?php endif; ?>
 				<p><?= $escape((string)$item['reason']) ?></p>
 				<?php if ($feedback !== ''): ?>
 					<p><strong>Your feedback:</strong> <?= $escape($feedbackLabel) ?></p>
