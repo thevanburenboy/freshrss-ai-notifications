@@ -123,21 +123,6 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		</div>
 	</div>
 
-	<div class="form-group">
-		<label class="group-name" for="feedback_max_age_days">Maximum age for feedback used in scoring (days)</label>
-		<div class="group-controls">
-			<input
-				type="number"
-				name="feedback_max_age_days"
-				id="feedback_max_age_days"
-				min="0"
-				max="3650"
-				value="<?= $this->getSettingInt('feedback_max_age_days') ?? 365 ?>"
-			/>
-			<p class="help">The default is 365 days. Set to 0 to keep feedback eligible indefinitely. The 20 most recent eligible examples are sent with a classification request. Expired feedback remains in your history.</p>
-		</div>
-	</div>
-
 	<legend>Classification instructions</legend>
 	<div class="form-group">
 		<label class="group-name" for="system_prompt">AI system prompt</label>
@@ -198,78 +183,6 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		<div class="group-controls">
 			<input type="number" name="threshold" id="threshold" min="0" max="10" value="<?= $this->getSettingInt('threshold') ?? 8 ?>" />
 			<p class="help">Articles at or above this score receive the AI: Notify tag and are sent to each enabled notification service, subject to the AutoRead and Duplicate settings.</p>
-		</div>
-	</div>
-
-	<div class="form-group">
-		<label class="group-name" for="ignore_auto_read">Ignore AutoRead articles</label>
-		<div class="group-controls">
-			<input
-				type="checkbox"
-				name="ignore_auto_read"
-				id="ignore_auto_read"
-				value="1"
-				<?= ($this->getSettingBool('ignore_auto_read') ?? true) ? 'checked' : '' ?>
-			/>
-			<p class="help">
-				When enabled, articles FreshRSS has marked as read before their first AI classification
-				are not queued or sent to the model. Turn this off to classify them normally; they can
-				then qualify for notifications based on the score threshold.
-			</p>
-		</div>
-	</div>
-
-	<div class="form-group">
-		<label class="group-name" for="suppress_duplicate_notifications">Suppress duplicate URL notifications</label>
-		<div class="group-controls">
-			<input
-				type="checkbox"
-				name="suppress_duplicate_notifications"
-				id="suppress_duplicate_notifications"
-				value="1"
-				<?= ($this->getSettingBool('suppress_duplicate_notifications') ?? true) ? 'checked' : '' ?>
-			/>
-			<p class="help">
-				Articles with a URL already classified (aka duplicate article, often via another feed from the same website) are still classified and stored with their normal score,
-				but are not sent to ntfy or the webhook. Turn this off to send qualifying duplicates; their duplicate flag remains stored.
-				Known tracking parameters are ignored, while other query parameters are kept because some identify the article.
-			</p>
-		</div>
-	</div>
-
-	<div class="form-group">
-		<label class="group-name" for="story_lookback_hours">Story and trend lookback (hours)</label>
-		<div class="group-controls">
-			<input
-				type="number"
-				name="story_lookback_hours"
-				id="story_lookback_hours"
-				min="1"
-				max="48"
-				value="<?= $this->getSettingInt('story_lookback_hours') ?? 4 ?>"
-			/>
-			<p class="help">
-				This window controls story matching, publisher counts, and repeat suppression.
-				Story clusters are deleted after twice this period of inactivity.
-			</p>
-		</div>
-	</div>
-
-	<div class="form-group">
-		<label class="group-name" for="trend_category_scope">Scope trend counts to category</label>
-		<div class="group-controls">
-			<input
-				type="checkbox"
-				name="trend_category_scope"
-				id="trend_category_scope"
-				value="1"
-				<?= ($this->getSettingBool('trend_category_scope') ?? false) ? 'checked' : '' ?>
-			/>
-			<p class="help">
-				When enabled, trend counts and the eligible publisher pool use only the current
-				article's FreshRSS category. Story matching and repeat suppression still work
-				across categories.
-			</p>
 		</div>
 	</div>
 
@@ -409,41 +322,126 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 		<p class="help">Feedback actions require the system extension <code>xExtension-AINotificationsFeedbackAPI</code> and FreshRSS API access.</p>
 	</details>
 
-	<div class="form-group">
-		<label class="group-name" for="max_content_length">Maximum feed-content characters</label>
-		<div class="group-controls">
-			<input type="number" name="max_content_length" id="max_content_length" min="500" max="30000" value="<?= $this->getSettingInt('max_content_length') ?? 6000 ?>" />
-			<p class="help">Uses only article content already retrieved by FreshRSS; no full-article scraping.</p>
+	<details class="box" style="margin: .6em 0; padding: .6em; border: 1px solid var(--border-color, #888); border-radius: 5px;">
+		<summary style="cursor:pointer;"><strong>Advanced settings</strong></summary>
+
+		<div class="form-group">
+			<label class="group-name" for="trend_boost_enabled">Enable trending topic score boost</label>
+			<div class="group-controls">
+				<input type="checkbox" name="trend_boost_enabled" id="trend_boost_enabled" value="1"
+					<?= ($this->getSettingBool('trend_boost_enabled') ?? true) ? 'checked' : '' ?> />
+				<p class="help">Adds the configured publisher-coverage bonus to an article's standalone score. Disable it to skip trend publisher counting and score adjustments.</p>
+			</div>
 		</div>
-	</div>
-	<div class="form-group">
-		<label class="group-name" for="max_article_age_hours">Maximum article age (hours)</label>
-		<div class="group-controls">
-			<input type="number" name="max_article_age_hours" id="max_article_age_hours" min="1" max="8760" value="<?= $this->getSettingInt('max_article_age_hours') ?? 24 ?>" />
-			<p class="help">Only classify articles published within this many hours. Older articles imported when a feed is added or refreshed are skipped.</p>
+
+		<div class="form-group">
+			<label class="group-name" for="repetition_filter_enabled">Enable story repetition filter</label>
+			<div class="group-controls">
+				<input type="checkbox" name="repetition_filter_enabled" id="repetition_filter_enabled" value="1"
+					<?= ($this->getSettingBool('repetition_filter_enabled') ?? true) ? 'checked' : '' ?> />
+				<p class="help">Uses recent article titles and summaries to identify routine repeats. Disable it to stop sending article-history context and allow routine story repeats through the semantic filter.</p>
+			</div>
 		</div>
-	</div>
-	<div class="form-group">
-		<label class="group-name" for="max_queue_size">Maximum pending articles</label>
-		<div class="group-controls">
-			<input type="number" name="max_queue_size" id="max_queue_size" min="1" max="1000" value="<?= $this->getSettingInt('max_queue_size') ?? 100 ?>" />
-			<p class="help">When the pending queue exceeds this limit, the oldest articles by publication date are marked skipped. In-progress and completed jobs are not counted.</p>
+
+		<div class="form-group">
+			<label class="group-name" for="article_history_limit">Recent articles per story sent for repetition analysis</label>
+			<div class="group-controls">
+				<input type="number" name="article_history_limit" id="article_history_limit" min="1" max="50"
+					value="<?= $this->getSettingInt('article_history_limit') ?? 10 ?>" />
+				<p class="help">Range: 1–50. The model can receive this many recent eligible article summaries for each candidate story. Higher values can increase token use.</p>
+			</div>
 		</div>
-	</div>
-	<div class="form-group">
-		<label class="group-name" for="batch_size">Maximum articles per FreshRSS run</label>
-		<div class="group-controls">
-			<input type="number" name="batch_size" id="batch_size" min="1" max="20" value="<?= $this->getSettingInt('batch_size') ?? 5 ?>" />
-			<p class="help">The queue processes up to this many articles per FreshRSS run, across both maintenance and post-refresh passes. Remaining articles stay queued for a later run. Higher numbers mean more articles processed at once, but you may see notification spam as many notifications could come from the batch.</p>
+
+		<div class="form-group">
+			<label class="group-name" for="story_lookback_hours">Story and trend lookback (hours)</label>
+			<div class="group-controls">
+				<input type="number" name="story_lookback_hours" id="story_lookback_hours" min="1" max="48"
+					value="<?= $this->getSettingInt('story_lookback_hours') ?? 4 ?>" />
+				<p class="help">Controls story matching, publisher counts, and repeat suppression. Clusters are deleted after twice this period of inactivity.</p>
+			</div>
 		</div>
-	</div>
-	<div class="form-group">
-		<label class="group-name" for="enable_tags">Apply AI-generated FreshRSS tags</label>
-		<div class="group-controls">
-			<input type="checkbox" name="enable_tags" id="enable_tags" value="1" <?= ($this->getSettingBool('enable_tags') ?? true) ? 'checked' : '' ?> />
-			<p class="help">Adds subject tags in the reserved “AI: ” namespace and “AI: Notify” above the threshold. Existing non-AI tags are preserved.</p>
+
+		<div class="form-group">
+			<label class="group-name" for="trend_category_scope">Scope trend counts to category</label>
+			<div class="group-controls">
+				<input type="checkbox" name="trend_category_scope" id="trend_category_scope" value="1"
+					<?= ($this->getSettingBool('trend_category_scope') ?? false) ? 'checked' : '' ?> />
+				<p class="help">When enabled, trend counts and the eligible publisher pool use only the current article's FreshRSS category. Story matching and repetition filtering still work across categories.</p>
+			</div>
 		</div>
-	</div>
+
+		<div class="form-group">
+			<label class="group-name" for="ignore_auto_read">Ignore AutoRead articles</label>
+			<div class="group-controls">
+				<input type="checkbox" name="ignore_auto_read" id="ignore_auto_read" value="1"
+					<?= ($this->getSettingBool('ignore_auto_read') ?? true) ? 'checked' : '' ?> />
+				<p class="help">When enabled, articles already marked read before their first classification are not queued or sent to the model.</p>
+			</div>
+		</div>
+
+		<div class="form-group">
+			<label class="group-name" for="suppress_duplicate_notifications">Suppress duplicate URL notifications</label>
+			<div class="group-controls">
+				<input type="checkbox" name="suppress_duplicate_notifications" id="suppress_duplicate_notifications" value="1"
+					<?= ($this->getSettingBool('suppress_duplicate_notifications') ?? true) ? 'checked' : '' ?> />
+				<p class="help">Articles with a previously classified URL are still classified and stored, but are not delivered. Known tracking parameters are ignored.</p>
+			</div>
+		</div>
+
+		<div class="form-group">
+			<label class="group-name" for="feedback_max_age_days">Maximum age for feedback used in scoring (days)</label>
+			<div class="group-controls">
+				<input type="number" name="feedback_max_age_days" id="feedback_max_age_days" min="0" max="3650"
+					value="<?= $this->getSettingInt('feedback_max_age_days') ?? 365 ?>" />
+				<p class="help">Set to 0 to keep feedback eligible indefinitely. The 20 most recent eligible examples are sent with a classification request.</p>
+			</div>
+		</div>
+
+		<div class="form-group">
+			<label class="group-name" for="max_content_length">Maximum feed-content characters</label>
+			<div class="group-controls">
+				<input type="number" name="max_content_length" id="max_content_length" min="500" max="30000"
+					value="<?= $this->getSettingInt('max_content_length') ?? 6000 ?>" />
+				<p class="help">Uses only article content already retrieved by FreshRSS; no full-article scraping.</p>
+			</div>
+		</div>
+
+		<div class="form-group">
+			<label class="group-name" for="max_article_age_hours">Maximum article age (hours)</label>
+			<div class="group-controls">
+				<input type="number" name="max_article_age_hours" id="max_article_age_hours" min="1" max="8760"
+					value="<?= $this->getSettingInt('max_article_age_hours') ?? 24 ?>" />
+				<p class="help">Older articles imported when a feed is added or refreshed are skipped.</p>
+			</div>
+		</div>
+
+		<div class="form-group">
+			<label class="group-name" for="max_queue_size">Maximum pending articles</label>
+			<div class="group-controls">
+				<input type="number" name="max_queue_size" id="max_queue_size" min="1" max="1000"
+					value="<?= $this->getSettingInt('max_queue_size') ?? 100 ?>" />
+				<p class="help">When exceeded, the oldest pending articles by publication date are skipped.</p>
+			</div>
+		</div>
+
+		<div class="form-group">
+			<label class="group-name" for="batch_size">Maximum articles per FreshRSS run</label>
+			<div class="group-controls">
+				<input type="number" name="batch_size" id="batch_size" min="1" max="20"
+					value="<?= $this->getSettingInt('batch_size') ?? 5 ?>" />
+				<p class="help">Higher values process more articles per run and can produce more notifications at once.</p>
+			</div>
+		</div>
+
+		<div class="form-group">
+			<label class="group-name" for="enable_tags">Apply AI-generated FreshRSS tags</label>
+			<div class="group-controls">
+				<input type="checkbox" name="enable_tags" id="enable_tags" value="1"
+					<?= ($this->getSettingBool('enable_tags') ?? true) ? 'checked' : '' ?> />
+				<p class="help">Adds AI subject tags and the “AI: Notify” tag above the score threshold.</p>
+			</div>
+		</div>
+	</details>
 
 	<div class="form-group">
 		<div class="group-controls">

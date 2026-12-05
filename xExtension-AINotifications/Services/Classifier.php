@@ -191,7 +191,7 @@ PROMPT;
 		$storyContext = [];
 		foreach (array_slice($storyCandidates, 0, 20) as $candidate) {
 			$recentArticles = [];
-			foreach (array_slice($candidate['recent_articles'] ?? [], 0, 2) as $article) {
+			foreach ($candidate['recent_articles'] ?? [] as $article) {
 				$recentArticles[] = [
 					'title' => mb_substr((string)$article['title'], 0, 220),
 					'article_summary' => mb_substr((string)$article['article_summary'], 0, 600),

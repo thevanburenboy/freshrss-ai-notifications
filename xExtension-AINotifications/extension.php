@@ -24,7 +24,7 @@ final class AINotificationsExtension extends Minz_Extension {
 	private const DEFAULT_NTFY_TITLE_TEMPLATE = '{source} - {title}';
 	private const DEFAULT_NTFY_TEMPLATE = "{content}";
 
-	private const DB_SCHEMA_VERSION = 9;
+	private const DB_SCHEMA_VERSION = 10;
 
 	/** @var array<string,mixed>|null */
 	private ?array $settingsCache = null;
@@ -198,6 +198,9 @@ final class AINotificationsExtension extends Minz_Extension {
 			$threshold = max(0, min(10, Minz_Request::paramInt('threshold')));
 			$ignoreAutoRead = Minz_Request::paramBoolean('ignore_auto_read');
 			$suppressDuplicateNotifications = Minz_Request::paramBoolean('suppress_duplicate_notifications');
+			$trendBoostEnabled = Minz_Request::paramBoolean('trend_boost_enabled');
+			$repetitionFilterEnabled = Minz_Request::paramBoolean('repetition_filter_enabled');
+			$articleHistoryLimit = max(1, min(50, Minz_Request::paramInt('article_history_limit')));
 			$storyLookbackHours = max(1, min(48, Minz_Request::paramInt('story_lookback_hours')));
 			$trendCategoryScope = Minz_Request::paramBoolean('trend_category_scope');
 			$maxContentLength = max(500, min(30000, Minz_Request::paramInt('max_content_length')));
@@ -291,6 +294,9 @@ final class AINotificationsExtension extends Minz_Extension {
 				'threshold' => $threshold,
 				'ignore_auto_read' => $ignoreAutoRead,
 				'suppress_duplicate_notifications' => $suppressDuplicateNotifications,
+				'trend_boost_enabled' => $trendBoostEnabled,
+				'repetition_filter_enabled' => $repetitionFilterEnabled,
+				'article_history_limit' => $articleHistoryLimit,
 				'story_lookback_hours' => $storyLookbackHours,
 				'trend_category_scope' => $trendCategoryScope,
 				'max_content_length' => $maxContentLength,
@@ -527,6 +533,9 @@ final class AINotificationsExtension extends Minz_Extension {
 			'threshold' => 8,
 			'ignore_auto_read' => true,
 			'suppress_duplicate_notifications' => true,
+			'trend_boost_enabled' => true,
+			'repetition_filter_enabled' => true,
+			'article_history_limit' => 10,
 			'story_lookback_hours' => 4,
 			'trend_category_scope' => false,
 			'max_content_length' => self::DEFAULT_MAX_CONTENT_LENGTH,
@@ -894,6 +903,13 @@ final class AINotificationsExtension extends Minz_Extension {
 			$entryDao = FreshRSS_Factory::createEntryDao();
 			$feedDao = FreshRSS_Factory::createFeedDao();
 			$classifier = new AINotificationsClassifier($this);
+			$trendBoostEnabled = $this->getSettingBool('trend_boost_enabled') ?? true;
+			$repetitionFilterEnabled = $this->getSettingBool('repetition_filter_enabled') ?? true;
+			$storyAwarenessEnabled = $trendBoostEnabled || $repetitionFilterEnabled;
+			$articleHistoryLimit = max(
+				1,
+				min(50, $this->getSettingInt('article_history_limit') ?? 10)
+			);
 
 				$jobs = $db->claimBatch($remainingJobs);
 				if ($jobs === []) {
@@ -937,12 +953,16 @@ final class AINotificationsExtension extends Minz_Extension {
 						$suppressDuplicateNotifications =
 							$isDuplicate && ($this->getSettingBool('suppress_duplicate_notifications') ?? true);
 
-						$storyCandidates = $db->listActiveStoryClusters(
-							$storyLookbackHours,
-							20,
-							$feedId,
-							(string)$job['guid']
-						);
+						$storyCandidates = $storyAwarenessEnabled
+							? $db->listActiveStoryClusters(
+								$storyLookbackHours,
+								20,
+								$feedId,
+								(string)$job['guid'],
+								$repetitionFilterEnabled ? $articleHistoryLimit : 0
+							)
+							: [];
+
 						$result = $classifier->classify($entry, $storyCandidates);
 						if ($result === null) {
 							$failure = $classifier->getLastFailure();
@@ -990,7 +1010,9 @@ final class AINotificationsExtension extends Minz_Extension {
 							$storyCandidateById[(int)$candidate['id']] = $candidate;
 						}
 
-						$requestedStoryId = $result['story_match_id'];
+						$requestedStoryId = $storyAwarenessEnabled
+							? $result['story_match_id']
+							: null;
 						$matchedStory = is_int($requestedStoryId)
 							? ($storyCandidateById[$requestedStoryId] ?? null)
 							: null;
@@ -1028,11 +1050,12 @@ final class AINotificationsExtension extends Minz_Extension {
 							!$suppressDuplicateNotifications;
 
 						$categoryScoped = $this->getSettingBool('trend_category_scope') ?? false;
-						$publisherPoolSize = $trendEligible
+
+						$publisherPoolSize = $trendBoostEnabled && $trendEligible
 							? $this->trendPublisherPoolSize($feedCategoryId, $categoryScoped)
 							: 0;
 
-						$sourceCount = $trendEligible
+						$sourceCount = $trendBoostEnabled && $trendEligible
 							? $db->countStoryPublishers(
 								$storyId,
 								$storyLookbackHours,
@@ -1044,7 +1067,9 @@ final class AINotificationsExtension extends Minz_Extension {
 							: 0;
 
 						$baseScore = (int)$result['score'];
-						$requestedTrendBonus = $this->calculateTrendBonus($sourceCount, $publisherPoolSize);
+						$requestedTrendBonus = $trendBoostEnabled
+							? $this->calculateTrendBonus($sourceCount, $publisherPoolSize)
+							: 0;
 						$trendBonus = min($requestedTrendBonus, 10 - $baseScore);
 
 						$result['base_score'] = $baseScore;
@@ -1070,6 +1095,7 @@ final class AINotificationsExtension extends Minz_Extension {
 							($this->getSettingBool('suppress_duplicate_notifications') ?? true);
 
 						$semanticSuppressed =
+							$repetitionFilterEnabled &&
 							!$isUpdate &&
 							$result['coverage_type'] === 'repeat' &&
 							$db->hasRecentStoryAlert($storyId, $storyLookbackHours);

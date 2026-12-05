@@ -778,10 +778,12 @@ private function decodeSetting(string $value): mixed {
 		int $lookbackHours,
 		int $limit = 30,
 		?int $excludeFeedId = null,
-		?string $excludeGuid = null
+		?string $excludeGuid = null,
+		int $articleHistoryLimit = 10
 	): array {
 		$lookbackHours = max(1, min(48, $lookbackHours));
 		$limit = max(1, min(30, $limit));
+		$articleHistoryLimit = max(0, min(50, $articleHistoryLimit));
 
 		$sql = <<<SQL
 			SELECT id, story_label, story_summary, last_headline, last_activity_at, last_alert_at
@@ -796,6 +798,15 @@ private function decodeSetting(string $value): mixed {
 		if (!is_array($clusters) || $clusters === []) {
 			return [];
 		}
+
+		if ($articleHistoryLimit === 0) {
+			foreach ($clusters as &$cluster) {
+				$cluster['recent_articles'] = [];
+			}
+			unset($cluster);
+			return $clusters;
+		}
+
 
 		$storyIds = array_map(
 			static fn(array $cluster): int => (int)$cluster['id'],
@@ -829,7 +840,7 @@ private function decodeSetting(string $value): mixed {
 			)
 			SELECT story_id, entry_title, article_summary, feed_name, classified_at
 			FROM ranked_articles
-			WHERE article_rank <= 2
+			WHERE article_rank <= {$articleHistoryLimit}
 			ORDER BY story_id, classified_at DESC
 			SQL;
 
