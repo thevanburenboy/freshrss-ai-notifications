@@ -718,10 +718,10 @@ final class AINotificationsExtension extends Minz_Extension {
 		}
 
 		$tiers = [
-			1 => [1, 0.05],
-			2 => [2, 0.10],
-			3 => [4, 0.20],
-			4 => [8, 0.40],
+			1 => [2, 0.05],
+			2 => [3, 0.10],
+			3 => [4, 0.15],
+			4 => [5, 0.25],
 		];
 
 		$bonus = 0;
