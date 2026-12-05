@@ -937,7 +937,12 @@ final class AINotificationsExtension extends Minz_Extension {
 						$suppressDuplicateNotifications =
 							$isDuplicate && ($this->getSettingBool('suppress_duplicate_notifications') ?? true);
 
-						$storyCandidates = $db->listActiveStoryClusters($storyLookbackHours, 30);
+						$storyCandidates = $db->listActiveStoryClusters(
+							$storyLookbackHours,
+							20,
+							$feedId,
+							(string)$job['guid']
+						);
 						$result = $classifier->classify($entry, $storyCandidates);
 						if ($result === null) {
 							$failure = $classifier->getLastFailure();

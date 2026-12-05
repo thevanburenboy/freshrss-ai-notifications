@@ -518,6 +518,7 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 			$trendSources = (int)($item['trend_source_count'] ?? 0);
 			$trendPool = (int)($item['trend_pool_size'] ?? 0);
 			$suppressionReason = (string)($item['suppression_reason'] ?? '');
+			$articleSummary = (string)($item['article_summary'] ?? '');
 			$wasNotified = (int)($item['was_notified'] ?? 0) === 1;
 			$coverageType = (string)($item['coverage_type'] ?? 'new_story');
 			$storyLabel = (string)($item['story_label'] ?? '');
@@ -552,7 +553,10 @@ $configureUrl = _url('extension', 'configure', 'e', urlencode($this->getName()))
 				<?php if ($storyLabel !== ''): ?>
 					<p class="help">Story: <?= $escape($storyLabel) ?> · <?= $escape($coverageType) ?></p>
 				<?php endif; ?>
-				<p><?= $escape((string)$item['reason']) ?></p>
+				<?php if ($articleSummary !== ''): ?>
+					<p><strong>Article summary:</strong> <?= $escape($articleSummary) ?></p>
+				<?php endif; ?>
+				<p><strong>Scoring reason:</strong> <?= $escape((string)$item['reason']) ?></p>
 				<?php if ($feedback !== ''): ?>
 					<p><strong>Your feedback:</strong> <?= $escape($feedbackLabel) ?></p>
 				<?php endif; ?>
